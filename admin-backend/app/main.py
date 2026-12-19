@@ -1,0 +1,964 @@
+from __future__ import annotations
+
+import csv
+import io
+from pathlib import Path
+from typing import Any
+
+import qrcode
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Response, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from .auth import (
+    ALL_ROLES,
+    ROLE_PERMISSIONS,
+    create_admin_session,
+    get_current_admin,
+    log_audit,
+    require_permission,
+    verify_password,
+)
+from .database import get_db, init_db, utc_now_iso
+from .supabase_client import (
+    delete_supabase_user_by_jwt,
+    fetch_supabase_mobile_sync,
+    is_supabase_configured,
+    upload_to_supabase_storage,
+)
+
+app = FastAPI(
+    title="Brajdham Bhakti Centre Admin API",
+    version="1.0.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+
+
+@app.on_event("startup")
+def on_startup() -> None:
+    init_db()
+
+
+# ---------- Pydantic Schemas ----------
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class DevoteeUserPayload(BaseModel):
+    full_name: str
+    mobile_number: str
+    spiritual_name: str = ""
+    city: str = ""
+    spiritual_journey: str = "New to spirituality"
+    daily_japa_rounds: str = "4 rounds"
+    preferred_language: str = "English"
+    status: str = "active"
+    mentor_name: str = ""
+    sadhana_consent: bool = True
+
+
+class StatusUpdatePayload(BaseModel):
+    status: str
+
+
+class CoursePayload(BaseModel):
+    title: str
+    category: str
+    level: str = "Beginner"
+    access_type: str = "Free"
+    status: str = "Published"
+    description: str = ""
+
+
+class LessonPayload(BaseModel):
+    title: str
+    description: str = ""
+    media_type: str = "Video"
+    media_url: str = ""
+    duration_minutes: int = 15
+
+
+class ReorderIdsPayload(BaseModel):
+    ordered_ids: list[int]
+
+
+class ScripturePayload(BaseModel):
+    scripture_type: str
+    reference: str
+    sanskrit: str
+    transliteration: str
+    translation: str
+    purport: str
+    language: str = "English"
+    source_ref: str = "Bhaktivedanta Vedabase"
+    is_verse_of_the_day: bool = False
+    scheduled_date: str = ""
+
+
+class HomeSectionItem(BaseModel):
+    id: int
+    is_visible: bool
+    position: int
+
+
+class HomeSectionsUpdatePayload(BaseModel):
+    sections: list[HomeSectionItem]
+    daily_message: str | None = None
+
+
+class BannerPayload(BaseModel):
+    title: str
+    subtitle: str
+    arati_time: str = ""
+    action_target: str = "LIVE_DARSHAN"
+    is_active: bool = True
+
+
+class EventPayload(BaseModel):
+    title: str
+    event_type: str = "Program"
+    event_date: str
+    event_time: str
+    location: str
+    description: str
+    registration_enabled: bool = True
+    is_published: bool = True
+
+
+class AttendancePayload(BaseModel):
+    attended: bool
+
+
+class MobileEventRegisterPayload(BaseModel):
+    devotee_name: str
+    mobile_number: str
+
+
+class SettingsUpdatePayload(BaseModel):
+    settings: dict[str, str]
+
+
+# ---------- Admin Auth & RBAC ----------
+
+@app.post("/api/admin/login")
+def admin_login(payload: LoginRequest) -> dict[str, Any]:
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT * FROM admin_users WHERE lower(email) = lower(?)",
+            (payload.email.strip(),),
+        ).fetchone()
+    if row is None or not row["is_active"]:
+        raise HTTPException(status_code=401, detail="Invalid email or inactive admin account")
+    if not verify_password(payload.password, row["password_hash"], row["salt"]):
+        raise HTTPException(status_code=401, detail="Invalid password")
+
+    token = create_admin_session(row["id"])
+    log_audit(row["email"], row["role"], "LOGIN", "admin_session", str(row["id"]), "Admin logged in")
+    perms = {mod: sorted(list(acts)) for mod, acts in ROLE_PERMISSIONS.get(row["role"], {}).items()}
+    return {
+        "token": token,
+        "admin": {
+            "id": row["id"],
+            "email": row["email"],
+            "full_name": row["full_name"],
+            "role": row["role"],
+        },
+        "permissions": perms,
+    }
+
+
+@app.post("/api/admin/logout")
+def admin_logout(admin: dict = Depends(get_current_admin)) -> dict[str, str]:
+    log_audit(admin["email"], admin["role"], "LOGOUT", "admin_session", str(admin["id"]), "Admin signed out")
+    return {"status": "logged_out"}
+
+
+@app.get("/api/admin/me")
+def admin_me(admin: dict = Depends(get_current_admin)) -> dict[str, Any]:
+    perms = {mod: sorted(list(acts)) for mod, acts in ROLE_PERMISSIONS.get(admin["role"], {}).items()}
+    return {"admin": admin, "permissions": perms}
+
+
+@app.get("/api/admin/roles")
+def list_roles(_: dict = Depends(get_current_admin)) -> dict[str, Any]:
+    matrix = {
+        role: {mod: sorted(list(acts)) for mod, acts in ROLE_PERMISSIONS.get(role, {}).items()}
+        for role in ALL_ROLES
+    }
+    return {"roles": ALL_ROLES, "permissions": matrix}
+
+
+@app.get("/api/admin/audit-logs")
+def get_audit_logs(_: dict = Depends(require_permission("security", "view"))) -> list[dict[str, Any]]:
+    with get_db() as conn:
+        rows = conn.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 100").fetchall()
+    return [dict(r) for r in rows]
+
+
+# ---------- Dashboard ----------
+
+@app.get("/api/admin/dashboard")
+def get_dashboard(_: dict = Depends(require_permission("dashboard", "view"))) -> dict[str, Any]:
+    with get_db() as conn:
+        total_users = conn.execute("SELECT COUNT(*) FROM devotee_users").fetchone()[0]
+        active_users = conn.execute("SELECT COUNT(*) FROM devotee_users WHERE status = 'active'").fetchone()[0]
+        inactive_users = total_users - active_users
+        total_courses = conn.execute("SELECT COUNT(*) FROM courses").fetchone()[0]
+        total_lessons = conn.execute("SELECT COUNT(*) FROM course_lessons").fetchone()[0]
+        enrolments = conn.execute("SELECT COALESCE(SUM(enrolments_count), 0) FROM courses").fetchone()[0]
+        completions = conn.execute("SELECT COALESCE(SUM(completions_count), 0) FROM courses").fetchone()[0]
+        upcoming_events = conn.execute("SELECT COUNT(*) FROM events WHERE is_published = 1").fetchone()[0]
+        recent_logs = conn.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 8").fetchall()
+        journey_breakdown = conn.execute(
+            "SELECT spiritual_journey, COUNT(*) as count FROM devotee_users GROUP BY spiritual_journey"
+        ).fetchall()
+
+    return {
+        "kpis": {
+            "total_users": total_users,
+            "active_users": active_users,
+            "inactive_users": inactive_users,
+            "new_registrations_7d": total_users,
+            "total_courses": total_courses,
+            "total_lessons": total_lessons,
+            "course_enrolments": enrolments,
+            "course_completions": completions,
+            "upcoming_events": upcoming_events,
+        },
+        "journey_breakdown": [dict(r) for r in journey_breakdown],
+        "recent_activities": [dict(r) for r in recent_logs],
+    }
+
+
+# ---------- User Management ----------
+
+@app.get("/api/admin/users")
+def list_users(
+    q: str = Query(default=""),
+    status_filter: str = Query(default=""),
+    _: dict = Depends(require_permission("users", "view")),
+) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM devotee_users WHERE 1=1"
+    params: list[Any] = []
+    if q.strip():
+        like = f"%{q.strip()}%"
+        sql += " AND (full_name LIKE ? OR mobile_number LIKE ? OR spiritual_name LIKE ? OR city LIKE ?)"
+        params.extend([like, like, like, like])
+    if status_filter.strip():
+        sql += " AND status = ?"
+        params.append(status_filter.strip())
+    sql += " ORDER BY id DESC"
+    with get_db() as conn:
+        rows = conn.execute(sql, params).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/admin/users")
+def create_user(
+    payload: DevoteeUserPayload,
+    admin: dict = Depends(require_permission("users", "create")),
+) -> dict[str, Any]:
+    with get_db() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO devotee_users
+            (full_name, mobile_number, spiritual_name, city, spiritual_journey, daily_japa_rounds, preferred_language, status, mentor_name, sadhana_consent, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                payload.full_name.strip(),
+                payload.mobile_number.strip(),
+                payload.spiritual_name.strip(),
+                payload.city.strip(),
+                payload.spiritual_journey,
+                payload.daily_japa_rounds,
+                payload.preferred_language,
+                payload.status,
+                payload.mentor_name.strip(),
+                1 if payload.sadhana_consent else 0,
+                utc_now_iso(),
+            ),
+        )
+        new_id = cur.lastrowid
+        row = conn.execute("SELECT * FROM devotee_users WHERE id = ?", (new_id,)).fetchone()
+    log_audit(admin["email"], admin["role"], "CREATE", "devotee_user", str(new_id), f"Added devotee {payload.full_name}")
+    return dict(row)
+
+
+@app.put("/api/admin/users/{user_id}")
+def update_user(
+    user_id: int,
+    payload: DevoteeUserPayload,
+    admin: dict = Depends(require_permission("users", "edit")),
+) -> dict[str, Any]:
+    with get_db() as conn:
+        conn.execute(
+            """
+            UPDATE devotee_users
+            SET full_name=?, mobile_number=?, spiritual_name=?, city=?, spiritual_journey=?,
+                daily_japa_rounds=?, preferred_language=?, status=?, mentor_name=?, sadhana_consent=?
+            WHERE id=?
+            """,
+            (
+                payload.full_name.strip(),
+                payload.mobile_number.strip(),
+                payload.spiritual_name.strip(),
+                payload.city.strip(),
+                payload.spiritual_journey,
+                payload.daily_japa_rounds,
+                payload.preferred_language,
+                payload.status,
+                payload.mentor_name.strip(),
+                1 if payload.sadhana_consent else 0,
+                user_id,
+            ),
+        )
+        row = conn.execute("SELECT * FROM devotee_users WHERE id = ?", (user_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    log_audit(admin["email"], admin["role"], "UPDATE", "devotee_user", str(user_id), f"Updated {payload.full_name}")
+    return dict(row)
+
+
+@app.patch("/api/admin/users/{user_id}/status")
+def update_user_status(
+    user_id: int,
+    payload: StatusUpdatePayload,
+    admin: dict = Depends(require_permission("users", "edit")),
+) -> dict[str, Any]:
+    if payload.status not in {"active", "suspended", "inactive"}:
+        raise HTTPException(status_code=400, detail="Invalid status")
+    with get_db() as conn:
+        conn.execute("UPDATE devotee_users SET status = ? WHERE id = ?", (payload.status, user_id))
+        row = conn.execute("SELECT * FROM devotee_users WHERE id = ?", (user_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    log_audit(admin["email"], admin["role"], "STATUS", "devotee_user", str(user_id), f"Status -> {payload.status}")
+    return dict(row)
+
+
+@app.delete("/api/admin/users/{user_id}")
+def delete_user(
+    user_id: int,
+    admin: dict = Depends(require_permission("users", "delete")),
+) -> dict[str, str]:
+    with get_db() as conn:
+        res = conn.execute("DELETE FROM devotee_users WHERE id = ?", (user_id,))
+    if res.rowcount == 0:
+        raise HTTPException(status_code=404, detail="User not found")
+    log_audit(admin["email"], admin["role"], "DELETE", "devotee_user", str(user_id), "Deleted devotee user")
+    return {"status": "deleted"}
+
+
+@app.get("/api/admin/users/export/csv")
+def export_users_csv(admin: dict = Depends(require_permission("users", "export"))) -> StreamingResponse:
+    with get_db() as conn:
+        rows = conn.execute("SELECT * FROM devotee_users ORDER BY id DESC").fetchall()
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "ID", "Full Name", "Mobile", "Spiritual Name", "City",
+        "Spiritual Journey", "Daily Japa Rounds", "Preferred Language", "Status", "Mentor",
+    ])
+    for r in rows:
+        writer.writerow([
+            r["id"], r["full_name"], r["mobile_number"], r["spiritual_name"], r["city"],
+            r["spiritual_journey"], r["daily_japa_rounds"], r["preferred_language"], r["status"], r["mentor_name"],
+        ])
+    log_audit(admin["email"], admin["role"], "EXPORT", "devotee_user", "all", "Exported users CSV")
+    output.seek(0)
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=brajdham_devotees.csv"},
+    )
+
+
+# ---------- Course Management ----------
+
+@app.get("/api/admin/courses")
+def list_courses(_: dict = Depends(require_permission("courses", "view"))) -> list[dict[str, Any]]:
+    with get_db() as conn:
+        courses = [dict(r) for r in conn.execute("SELECT * FROM courses ORDER BY id DESC").fetchall()]
+        for c in courses:
+            lessons = conn.execute(
+                "SELECT * FROM course_lessons WHERE course_id = ? ORDER BY position ASC, id ASC",
+                (c["id"],),
+            ).fetchall()
+            c["lessons"] = [dict(l) for l in lessons]
+    return courses
+
+
+@app.post("/api/admin/courses")
+def create_course(
+    payload: CoursePayload,
+    admin: dict = Depends(require_permission("courses", "create")),
+) -> dict[str, Any]:
+    with get_db() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO courses (title, category, level, access_type, status, description, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (payload.title, payload.category, payload.level, payload.access_type, payload.status, payload.description, utc_now_iso()),
+        )
+        cid = cur.lastrowid
+        row = dict(conn.execute("SELECT * FROM courses WHERE id = ?", (cid,)).fetchone())
+        row["lessons"] = []
+    log_audit(admin["email"], admin["role"], "CREATE", "course", str(cid), f"Created course {payload.title}")
+    return row
+
+
+@app.put("/api/admin/courses/{course_id}")
+def update_course(
+    course_id: int,
+    payload: CoursePayload,
+    admin: dict = Depends(require_permission("courses", "edit")),
+) -> dict[str, Any]:
+    with get_db() as conn:
+        conn.execute(
+            """
+            UPDATE courses SET title=?, category=?, level=?, access_type=?, status=?, description=?
+            WHERE id=?
+            """,
+            (payload.title, payload.category, payload.level, payload.access_type, payload.status, payload.description, course_id),
+        )
+        row = conn.execute("SELECT * FROM courses WHERE id = ?", (course_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Course not found")
+        lessons = conn.execute(
+            "SELECT * FROM course_lessons WHERE course_id = ? ORDER BY position ASC",
+            (course_id,),
+        ).fetchall()
+        res = dict(row)
+        res["lessons"] = [dict(l) for l in lessons]
+    log_audit(admin["email"], admin["role"], "UPDATE", "course", str(course_id), f"Updated course {payload.title}")
+    return res
+
+
+@app.delete("/api/admin/courses/{course_id}")
+def delete_course(
+    course_id: int,
+    admin: dict = Depends(require_permission("courses", "delete")),
+) -> dict[str, str]:
+    with get_db() as conn:
+        res = conn.execute("DELETE FROM courses WHERE id = ?", (course_id,))
+    if res.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Course not found")
+    log_audit(admin["email"], admin["role"], "DELETE", "course", str(course_id), "Deleted course")
+    return {"status": "deleted"}
+
+
+@app.post("/api/admin/courses/{course_id}/lessons")
+def add_lesson(
+    course_id: int,
+    payload: LessonPayload,
+    admin: dict = Depends(require_permission("courses", "edit")),
+) -> dict[str, Any]:
+    with get_db() as conn:
+        max_pos = conn.execute(
+            "SELECT COALESCE(MAX(position), -1) FROM course_lessons WHERE course_id = ?",
+            (course_id,),
+        ).fetchone()[0]
+        cur = conn.execute(
+            """
+            INSERT INTO course_lessons (course_id, title, description, media_type, media_url, duration_minutes, position)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (course_id, payload.title, payload.description, payload.media_type, payload.media_url, payload.duration_minutes, max_pos + 1),
+        )
+        lid = cur.lastrowid
+        row = conn.execute("SELECT * FROM course_lessons WHERE id = ?", (lid,)).fetchone()
+    log_audit(admin["email"], admin["role"], "CREATE", "lesson", str(lid), f"Added lesson {payload.title}")
+    return dict(row)
+
+
+@app.patch("/api/admin/courses/{course_id}/lessons/reorder")
+def reorder_lessons(
+    course_id: int,
+    payload: ReorderIdsPayload,
+    admin: dict = Depends(require_permission("courses", "edit")),
+) -> dict[str, str]:
+    with get_db() as conn:
+        for idx, lesson_id in enumerate(payload.ordered_ids):
+            conn.execute(
+                "UPDATE course_lessons SET position = ? WHERE id = ? AND course_id = ?",
+                (idx, lesson_id, course_id),
+            )
+    log_audit(admin["email"], admin["role"], "REORDER", "course_lessons", str(course_id), "Reordered lessons")
+    return {"status": "reordered"}
+
+
+@app.delete("/api/admin/lessons/{lesson_id}")
+def delete_lesson(
+    lesson_id: int,
+    admin: dict = Depends(require_permission("courses", "delete")),
+) -> dict[str, str]:
+    with get_db() as conn:
+        conn.execute("DELETE FROM course_lessons WHERE id = ?", (lesson_id,))
+    log_audit(admin["email"], admin["role"], "DELETE", "lesson", str(lesson_id), "Deleted lesson")
+    return {"status": "deleted"}
+
+
+# ---------- Scripture Management ----------
+
+@app.get("/api/admin/scriptures")
+def list_scriptures(
+    scripture_type: str = Query(default=""),
+    language: str = Query(default=""),
+    _: dict = Depends(require_permission("scriptures", "view")),
+) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM scriptures WHERE 1=1"
+    params: list[Any] = []
+    if scripture_type.strip():
+        sql += " AND scripture_type = ?"
+        params.append(scripture_type.strip())
+    if language.strip():
+        sql += " AND language = ?"
+        params.append(language.strip())
+    sql += " ORDER BY is_verse_of_the_day DESC, id DESC"
+    with get_db() as conn:
+        rows = conn.execute(sql, params).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/admin/scriptures")
+def create_scripture(
+    payload: ScripturePayload,
+    admin: dict = Depends(require_permission("scriptures", "create")),
+) -> dict[str, Any]:
+    with get_db() as conn:
+        if payload.is_verse_of_the_day:
+            conn.execute("UPDATE scriptures SET is_verse_of_the_day = 0")
+        cur = conn.execute(
+            """
+            INSERT INTO scriptures (scripture_type, reference, sanskrit, transliteration, translation, purport, language, source_ref, is_verse_of_the_day, scheduled_date)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                payload.scripture_type,
+                payload.reference,
+                payload.sanskrit,
+                payload.transliteration,
+                payload.translation,
+                payload.purport,
+                payload.language,
+                payload.source_ref,
+                1 if payload.is_verse_of_the_day else 0,
+                payload.scheduled_date,
+            ),
+        )
+        sid = cur.lastrowid
+        row = conn.execute("SELECT * FROM scriptures WHERE id = ?", (sid,)).fetchone()
+    log_audit(admin["email"], admin["role"], "CREATE", "scripture", str(sid), f"Added {payload.reference}")
+    return dict(row)
+
+
+@app.post("/api/admin/scriptures/{scripture_id}/set-verse-of-day")
+def set_verse_of_day(
+    scripture_id: int,
+    admin: dict = Depends(require_permission("scriptures", "publish")),
+) -> dict[str, str]:
+    with get_db() as conn:
+        conn.execute("UPDATE scriptures SET is_verse_of_the_day = 0")
+        res = conn.execute("UPDATE scriptures SET is_verse_of_the_day = 1 WHERE id = ?", (scripture_id,))
+    if res.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Scripture not found")
+    log_audit(admin["email"], admin["role"], "PUBLISH", "scripture", str(scripture_id), "Set as Verse of the Day")
+    return {"status": "updated"}
+
+
+@app.delete("/api/admin/scriptures/{scripture_id}")
+def delete_scripture(
+    scripture_id: int,
+    admin: dict = Depends(require_permission("scriptures", "delete")),
+) -> dict[str, str]:
+    with get_db() as conn:
+        conn.execute("DELETE FROM scriptures WHERE id = ?", (scripture_id,))
+    log_audit(admin["email"], admin["role"], "DELETE", "scripture", str(scripture_id), "Deleted verse")
+    return {"status": "deleted"}
+
+
+# ---------- Home Page Management ----------
+
+@app.get("/api/admin/home-config")
+def get_home_config(_: dict = Depends(require_permission("home", "view"))) -> dict[str, Any]:
+    with get_db() as conn:
+        sections = [dict(r) for r in conn.execute("SELECT * FROM home_sections ORDER BY position ASC").fetchall()]
+        banners = [dict(r) for r in conn.execute("SELECT * FROM home_banners ORDER BY position ASC").fetchall()]
+        msg_row = conn.execute("SELECT value FROM app_settings WHERE key = 'daily_message'").fetchone()
+    return {
+        "sections": sections,
+        "banners": banners,
+        "daily_message": msg_row["value"] if msg_row else "",
+    }
+
+
+@app.patch("/api/admin/home-sections/reorder")
+def update_home_sections(
+    payload: HomeSectionsUpdatePayload,
+    admin: dict = Depends(require_permission("home", "publish")),
+) -> dict[str, str]:
+    with get_db() as conn:
+        for item in payload.sections:
+            conn.execute(
+                "UPDATE home_sections SET is_visible = ?, position = ? WHERE id = ?",
+                (1 if item.is_visible else 0, item.position, item.id),
+            )
+        if payload.daily_message is not None:
+            conn.execute(
+                "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('daily_message', ?)",
+                (payload.daily_message,),
+            )
+    log_audit(admin["email"], admin["role"], "PUBLISH", "home_config", "sections", "Updated home layout & daily message")
+    return {"status": "updated"}
+
+
+@app.post("/api/admin/home-banners")
+def create_home_banner(
+    payload: BannerPayload,
+    admin: dict = Depends(require_permission("home", "create")),
+) -> dict[str, Any]:
+    with get_db() as conn:
+        max_pos = conn.execute("SELECT COALESCE(MAX(position), -1) FROM home_banners").fetchone()[0]
+        cur = conn.execute(
+            """
+            INSERT INTO home_banners (title, subtitle, arati_time, action_target, is_active, position)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (payload.title, payload.subtitle, payload.arati_time, payload.action_target, 1 if payload.is_active else 0, max_pos + 1),
+        )
+        bid = cur.lastrowid
+        row = conn.execute("SELECT * FROM home_banners WHERE id = ?", (bid,)).fetchone()
+    log_audit(admin["email"], admin["role"], "CREATE", "home_banner", str(bid), f"Added banner {payload.title}")
+    return dict(row)
+
+
+@app.delete("/api/admin/home-banners/{banner_id}")
+def delete_home_banner(
+    banner_id: int,
+    admin: dict = Depends(require_permission("home", "delete")),
+) -> dict[str, str]:
+    with get_db() as conn:
+        conn.execute("DELETE FROM home_banners WHERE id = ?", (banner_id,))
+    log_audit(admin["email"], admin["role"], "DELETE", "home_banner", str(banner_id), "Deleted banner")
+    return {"status": "deleted"}
+
+
+# ---------- Event & Festival Management ----------
+
+@app.get("/api/admin/events")
+def list_events(_: dict = Depends(require_permission("events", "view"))) -> list[dict[str, Any]]:
+    with get_db() as conn:
+        rows = conn.execute(
+            """
+            SELECT e.*, (SELECT COUNT(*) FROM event_registrations r WHERE r.event_id = e.id) as participants_count
+            FROM events e
+            ORDER BY e.event_date ASC, e.id DESC
+            """
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/admin/events")
+def create_event(
+    payload: EventPayload,
+    admin: dict = Depends(require_permission("events", "create")),
+) -> dict[str, Any]:
+    with get_db() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO events (title, event_type, event_date, event_time, location, description, registration_enabled, is_published, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                payload.title,
+                payload.event_type,
+                payload.event_date,
+                payload.event_time,
+                payload.location,
+                payload.description,
+                1 if payload.registration_enabled else 0,
+                1 if payload.is_published else 0,
+                utc_now_iso(),
+            ),
+        )
+        eid = cur.lastrowid
+        row = dict(conn.execute("SELECT * FROM events WHERE id = ?", (eid,)).fetchone())
+        row["participants_count"] = 0
+    log_audit(admin["email"], admin["role"], "CREATE", "event", str(eid), f"Created event {payload.title}")
+    return row
+
+
+@app.delete("/api/admin/events/{event_id}")
+def delete_event(
+    event_id: int,
+    admin: dict = Depends(require_permission("events", "delete")),
+) -> dict[str, str]:
+    with get_db() as conn:
+        conn.execute("DELETE FROM events WHERE id = ?", (event_id,))
+    log_audit(admin["email"], admin["role"], "DELETE", "event", str(event_id), "Deleted event")
+    return {"status": "deleted"}
+
+
+@app.get("/api/admin/events/{event_id}/participants")
+def list_event_participants(
+    event_id: int,
+    _: dict = Depends(require_permission("events", "view")),
+) -> list[dict[str, Any]]:
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT * FROM event_registrations WHERE event_id = ? ORDER BY id DESC",
+            (event_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.patch("/api/admin/events/registrations/{reg_id}/attendance")
+def toggle_attendance(
+    reg_id: int,
+    payload: AttendancePayload,
+    admin: dict = Depends(require_permission("events", "edit")),
+) -> dict[str, Any]:
+    with get_db() as conn:
+        conn.execute(
+            "UPDATE event_registrations SET attended = ? WHERE id = ?",
+            (1 if payload.attended else 0, reg_id),
+        )
+        row = conn.execute("SELECT * FROM event_registrations WHERE id = ?", (reg_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Registration not found")
+    log_audit(admin["email"], admin["role"], "ATTENDANCE", "event_reg", str(reg_id), f"Attended={payload.attended}")
+    return dict(row)
+
+
+@app.get("/api/admin/events/{event_id}/qr")
+def get_event_qr(
+    event_id: int,
+    _: dict = Depends(require_permission("events", "view")),
+) -> Response:
+    with get_db() as conn:
+        row = conn.execute("SELECT id, title, event_date FROM events WHERE id = ?", (event_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    qr_data = f"brajdham://event/{row['id']}?title={row['title']}&date={row['event_date']}"
+    img = qrcode.make(qr_data)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return Response(content=buf.getvalue(), media_type="image/png")
+
+
+@app.get("/api/admin/events/{event_id}/participants/csv")
+def export_event_participants_csv(
+    event_id: int,
+    admin: dict = Depends(require_permission("events", "export")),
+) -> StreamingResponse:
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT * FROM event_registrations WHERE event_id = ? ORDER BY id DESC",
+            (event_id,),
+        ).fetchall()
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["Registration ID", "Devotee Name", "Mobile Number", "Attended", "Registered At"])
+    for r in rows:
+        writer.writerow([r["id"], r["devotee_name"], r["mobile_number"], "Yes" if r["attended"] else "No", r["registered_at"]])
+    log_audit(admin["email"], admin["role"], "EXPORT", "event_participants", str(event_id), "Exported participants CSV")
+    output.seek(0)
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=event_{event_id}_participants.csv"},
+    )
+
+
+# ---------- Application Settings ----------
+
+@app.get("/api/admin/settings")
+def get_settings(_: dict = Depends(require_permission("settings", "view"))) -> dict[str, str]:
+    with get_db() as conn:
+        rows = conn.execute("SELECT key, value FROM app_settings").fetchall()
+    return {r["key"]: r["value"] for r in rows}
+
+
+@app.put("/api/admin/settings")
+def update_settings(
+    payload: SettingsUpdatePayload,
+    admin: dict = Depends(require_permission("settings", "edit")),
+) -> dict[str, str]:
+    with get_db() as conn:
+        for k, v in payload.settings.items():
+            conn.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)", (k, str(v)))
+        rows = conn.execute("SELECT key, value FROM app_settings").fetchall()
+    log_audit(admin["email"], admin["role"], "UPDATE", "app_settings", "global", "Updated application settings")
+    return {r["key"]: r["value"] for r in rows}
+
+
+@app.get("/api/admin/supabase-status")
+def supabase_status(_: dict = Depends(get_current_admin)) -> dict[str, Any]:
+    return {
+        "supabase_configured": is_supabase_configured(),
+        "mode": "supabase" if is_supabase_configured() else "local_sqlite_fallback",
+    }
+
+
+@app.post("/api/admin/storage/upload")
+async def upload_media_to_storage(
+    bucket: str = Form(...),
+    path: str = Form(...),
+    file: UploadFile = File(...),
+    admin: dict = Depends(require_permission("home", "create")),
+) -> dict[str, str]:
+    allowed_buckets = {
+        "profile-pictures", "course-thumbnails", "books-materials",
+        "banners-images", "audio-lectures", "video-files",
+        "event-posters", "certificates",
+    }
+    if bucket not in allowed_buckets:
+        raise HTTPException(status_code=400, detail="Invalid storage bucket")
+    if not is_supabase_configured():
+        raise HTTPException(status_code=503, detail="Supabase is not configured in .env")
+    content = await file.read()
+    url = upload_to_supabase_storage(
+        bucket=bucket,
+        file_path=path,
+        content=content,
+        content_type=file.content_type or "application/octet-stream",
+    )
+    log_audit(admin["email"], admin["role"], "UPLOAD", "storage", f"{bucket}/{path}", f"Uploaded {file.filename}")
+    return {"public_url": url or ""}
+
+
+# ---------- Public Mobile App Sync Endpoints ----------
+
+@app.get("/api/mobile/sync")
+def mobile_sync() -> dict[str, Any]:
+    if is_supabase_configured():
+        sb_data = fetch_supabase_mobile_sync()
+        if sb_data is not None:
+            return sb_data
+
+    with get_db() as conn:
+        settings = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM app_settings").fetchall()}
+        sections = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT section_key, title, subtitle, is_visible, position FROM home_sections WHERE is_visible = 1 ORDER BY position ASC"
+            ).fetchall()
+        ]
+        banners = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, title, subtitle, arati_time, action_target FROM home_banners WHERE is_active = 1 ORDER BY position ASC"
+            ).fetchall()
+        ]
+        verse_row = conn.execute(
+            "SELECT reference, sanskrit, transliteration, translation, purport, language FROM scriptures WHERE is_verse_of_the_day = 1 LIMIT 1"
+        ).fetchone()
+        if verse_row is None:
+            verse_row = conn.execute(
+                "SELECT reference, sanskrit, transliteration, translation, purport, language FROM scriptures LIMIT 1"
+            ).fetchone()
+        courses = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, title, category, level, access_type, description FROM courses WHERE status = 'Published' ORDER BY id DESC"
+            ).fetchall()
+        ]
+        events = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, title, event_type, event_date, event_time, location, description, registration_enabled FROM events WHERE is_published = 1 ORDER BY event_date ASC"
+            ).fetchall()
+        ]
+
+    return {
+        "app_settings": settings,
+        "home_sections": sections,
+        "banners": banners,
+        "verse_of_the_day": dict(verse_row) if verse_row else None,
+        "courses": courses,
+        "events": events,
+    }
+
+
+@app.post("/api/mobile/register-devotee")
+def mobile_register_devotee(payload: DevoteeUserPayload) -> dict[str, Any]:
+    with get_db() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO devotee_users
+            (full_name, mobile_number, spiritual_name, city, spiritual_journey, daily_japa_rounds, preferred_language, status, mentor_name, sadhana_consent, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'active', '', ?, ?)
+            """,
+            (
+                payload.full_name.strip(),
+                payload.mobile_number.strip(),
+                payload.spiritual_name.strip(),
+                payload.city.strip(),
+                payload.spiritual_journey,
+                payload.daily_japa_rounds,
+                payload.preferred_language,
+                1 if payload.sadhana_consent else 0,
+                utc_now_iso(),
+            ),
+        )
+        new_id = cur.lastrowid
+    return {"id": new_id, "status": "synced"}
+
+
+@app.post("/api/mobile/events/{event_id}/register")
+def mobile_register_event(event_id: int, payload: MobileEventRegisterPayload) -> dict[str, Any]:
+    with get_db() as conn:
+        ev = conn.execute("SELECT id, registration_enabled FROM events WHERE id = ?", (event_id,)).fetchone()
+        if ev is None or not ev["registration_enabled"]:
+            raise HTTPException(status_code=404, detail="Event registration unavailable")
+        cur = conn.execute(
+            """
+            INSERT INTO event_registrations (event_id, devotee_name, mobile_number, attended, registered_at)
+            VALUES (?, ?, ?, 0, ?)
+            """,
+            (event_id, payload.devotee_name.strip(), payload.mobile_number.strip(), utc_now_iso()),
+        )
+        reg_id = cur.lastrowid
+    return {"registration_id": reg_id, "status": "registered"}
+
+
+@app.delete("/api/mobile/account")
+def mobile_delete_account(authorization: str | None = Header(default=None)) -> dict[str, str]:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Missing Supabase access token")
+    token = authorization.removeprefix("Bearer ").strip()
+    if not is_supabase_configured():
+        return {"status": "deleted_local"}
+    deleted = delete_supabase_user_by_jwt(token)
+    if not deleted:
+        raise HTTPException(status_code=401, detail="Invalid or expired user token")
+    return {"status": "deleted"}
+
+
+# ---------- Static Web Admin Panel Serving ----------
+
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.get("/")
+def serve_admin_panel() -> FileResponse:
+    index_path = STATIC_DIR / "index.html"
+    if not index_path.exists():
+        raise HTTPException(status_code=404, detail="Admin Web UI not found")
+    return FileResponse(index_path)

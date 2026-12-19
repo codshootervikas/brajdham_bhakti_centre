@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Brajdham Bhakti Centre — Admin Panel</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- Login View -->
+  <div id="login-view" class="login-wrapper">
+    <div class="login-card">
+      <div class="brand-header">
+        <div class="brand-crest">ॐ</div>
+        <div>
+          <h1>Brajdham Bhakti Centre</h1>
+          <p>Spiritual Education & Devotional Admin Panel</p>
+        </div>
+      </div>
+      <form id="login-form" class="stack">
+        <label>
+          <span>Admin Email</span>
+          <input type="email" id="login-email" value="admin@brajdham.org" required />
+        </label>
+        <label>
+          <span>Password</span>
+          <input type="password" id="login-password" value="HareKrishna@108" required />
+        </label>
+        <div id="login-error" class="error-banner hidden"></div>
+        <button type="submit" class="btn btn-primary" id="login-btn">Sign In to Admin Panel</button>
+      </form>
+      <div class="demo-roles">
+        <span>Quick Test Roles:</span>
+        <div class="chip-row">
+          <button type="button" class="chip" data-email="admin@brajdham.org" data-pass="HareKrishna@108">Super Admin</button>
+          <button type="button" class="chip" data-email="content@brajdham.org" data-pass="Content@108">Content Manager</button>
+          <button type="button" class="chip" data-email="mentor@brajdham.org" data-pass="Mentor@108">Spiritual Mentor</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Admin Shell -->
+  <div id="app-shell" class="app-shell hidden">
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-crest sm">ॐ</div>
+        <div class="brand-text">
+          <strong>Brajdham</strong>
+          <small>Admin Console</small>
+        </div>
+        <button id="sidebar-collapse-btn" class="icon-btn" title="Toggle Sidebar">☰</button>
+      </div>
+      <nav class="nav-list" id="nav-list">
+        <button class="nav-item active" data-section="dashboard">📊 <span>Dashboard</span></button>
+        <button class="nav-item" data-section="users">🙏 <span>Users & Devotees</span></button>
+        <button class="nav-item" data-section="courses">📚 <span>Courses & Lessons</span></button>
+        <button class="nav-item" data-section="scriptures">📜 <span>Scriptures</span></button>
+        <button class="nav-item" data-section="home">🏠 <span>Home Page</span></button>
+        <button class="nav-item" data-section="events">🎉 <span>Events & Ekadashi</span></button>
+        <button class="nav-item" data-section="settings">⚙️ <span>App Settings</span></button>
+        <button class="nav-item" data-section="security">🔐 <span>RBAC & Audit Logs</span></button>
+      </nav>
+      <div class="sidebar-footer">
+        <button id="logout-btn" class="btn btn-outline full">Sign Out</button>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="mobile-menu-btn" class="icon-btn mobile-only">☰</button>
+          <div class="search-box">
+            <input type="search" id="global-search" placeholder="Search devotees, courses, verses, events..." />
+          </div>
+        </div>
+        <div class="topbar-right">
+          <button id="theme-toggle-btn" class="btn btn-ghost" title="Toggle Light/Dark Mode">🌙 Theme</button>
+          <div class="admin-pill">
+            <span id="admin-name-label">Admin</span>
+            <span id="admin-role-badge" class="badge">Role</span>
+          </div>
+        </div>
+      </header>
+
+      <main id="content-area" class="content-area">
+        <!-- Dynamic sections rendered by app.js -->
+      </main>
+    </div>
+  </div>
+
+  <!-- Reusable Modal -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-title">Modal</h3>
+        <button id="modal-close-btn" class="icon-btn">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

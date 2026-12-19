@@ -1,0 +1,159 @@
+package com.vikas.brajdhambhakticentre.data
+
+import com.vikas.brajdhambhakticentre.BuildConfig
+import com.vikas.brajdhambhakticentre.ui.auth.DevoteeProfile
+import com.vikas.brajdhambhakticentre.ui.home.AnnouncementItem
+import com.vikas.brajdhambhakticentre.ui.home.DarshanSlide
+import com.vikas.brajdhambhakticentre.ui.home.FestivalItem
+import com.vikas.brajdhambhakticentre.ui.home.GitaVerse
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+data class SyncedMobileContent(
+    val dailyMessage: String = "",
+    val verseOfTheDay: GitaVerse? = null,
+    val darshanSlides: List<DarshanSlide> = emptyList(),
+    val festivals: List<FestivalItem> = emptyList(),
+    val announcements: List<AnnouncementItem> = emptyList()
+)
+
+object RemoteSyncClient {
+    private val baseUrl: String
+        get() = BuildConfig.BACKEND_URL.trimEnd('/')
+
+    suspend fun fetchMobileSync(): SyncedMobileContent? = withContext(Dispatchers.IO) {
+        if (SupabaseClient.isConfigured) {
+            val sbContent = SupabaseClient.fetchLiveContent()
+            if (sbContent != null) return@withContext sbContent
+        }
+        runCatching {
+            val conn = (URL("$baseUrl/api/mobile/sync").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 2500
+                readTimeout = 2500
+            }
+            if (conn.responseCode !in 200..299) return@runCatching null
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(body)
+
+            val settings = json.optJSONObject("app_settings")
+            val dailyMessage = settings?.optString("daily_message", "").orEmpty()
+
+            val verseObj = json.optJSONObject("verse_of_the_day")
+            val verse = verseObj?.let {
+                GitaVerse(
+                    reference = it.optString("reference"),
+                    sanskrit = it.optString("sanskrit"),
+                    transliteration = it.optString("transliteration"),
+                    translation = it.optString("translation"),
+                    purport = it.optString("purport")
+                )
+            }
+
+            val bannersArr = json.optJSONArray("banners")
+            val slides = buildList {
+                if (bannersArr != null) {
+                    for (i in 0 until bannersArr.length()) {
+                        val b = bannersArr.getJSONObject(i)
+                        add(
+                            DarshanSlide(
+                                id = b.optInt("id").toString(),
+                                title = b.optString("title"),
+                                templeName = b.optString("subtitle"),
+                                aratiTime = b.optString("arati_time")
+                            )
+                        )
+                    }
+                }
+            }
+
+            val eventsArr = json.optJSONArray("events")
+            val festivals = mutableListOf<FestivalItem>()
+            val announcements = mutableListOf<AnnouncementItem>()
+            if (eventsArr != null) {
+                for (i in 0 until eventsArr.length()) {
+                    val ev = eventsArr.getJSONObject(i)
+                    val evType = ev.optString("event_type")
+                    val id = ev.optInt("id").toString()
+                    val title = ev.optString("title")
+                    val dateLabel = "${ev.optString("event_date")} • ${ev.optString("event_time")}"
+                    val location = ev.optString("location")
+                    val desc = ev.optString("description")
+
+                    if (evType.equals("Ekadashi", true) || evType.equals("Festival", true)) {
+                        festivals.add(
+                            FestivalItem(
+                                id = "ev_$id",
+                                title = title,
+                                dateLabel = dateLabel,
+                                type = evType,
+                                details = desc,
+                                isEkadashi = evType.equals("Ekadashi", true)
+                            )
+                        )
+                    } else {
+                        announcements.add(
+                            AnnouncementItem(
+                                id = "ev_$id",
+                                title = title,
+                                schedule = dateLabel,
+                                location = location,
+                                description = desc,
+                                tag = evType
+                            )
+                        )
+                    }
+                }
+            }
+
+            SyncedMobileContent(
+                dailyMessage = dailyMessage,
+                verseOfTheDay = verse,
+                darshanSlides = slides,
+                festivals = festivals,
+                announcements = announcements
+            )
+        }.getOrNull()
+    }
+
+    suspend fun syncRegisteredDevotee(profile: DevoteeProfile) = withContext(Dispatchers.IO) {
+        runCatching {
+            val conn = (URL("$baseUrl/api/mobile/register-devotee").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 2500
+                readTimeout = 2500
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+            val payload = JSONObject().apply {
+                put("full_name", profile.fullName)
+                put("mobile_number", profile.mobileNumber)
+                put("spiritual_name", profile.spiritualName)
+                put("city", profile.city)
+                put("spiritual_journey", profile.spiritualJourney?.label ?: "New to spirituality")
+                put("daily_japa_rounds", profile.dailyJapaRounds.ifBlank { "4 rounds" })
+                put("preferred_language", profile.preferredLanguage.ifBlank { "English" })
+                put("sadhana_consent", true)
+            }
+            conn.outputStream.bufferedWriter().use { it.write(payload.toString()) }
+            conn.responseCode
+        }
+    }
+
+    suspend fun deleteAccount(accessToken: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val conn = (URL("$baseUrl/api/mobile/account").openConnection() as HttpURLConnection).apply {
+                requestMethod = "DELETE"
+                connectTimeout = 4000
+                readTimeout = 4000
+                if (accessToken.isNotBlank()) {
+                    setRequestProperty("Authorization", "Bearer $accessToken")
+                }
+            }
+            conn.responseCode in 200..299
+        }.getOrDefault(false)
+    }
+}
