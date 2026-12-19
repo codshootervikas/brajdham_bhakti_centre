@@ -957,6 +957,7 @@ if STATIC_DIR.exists():
 
 
 @app.get("/")
+@app.get("/api/index")
 def serve_admin_panel() -> FileResponse:
     index_path = STATIC_DIR / "index.html"
     if not index_path.exists():
