@@ -26,6 +26,7 @@ from .auth import (
 )
 from .database import get_db, init_db, utc_now_iso
 from .supabase_client import (
+    create_supabase_auth_client,
     delete_supabase_user_by_jwt,
     fetch_supabase_mobile_sync,
     get_supabase_admin,
@@ -243,10 +244,11 @@ def admin_login(payload: LoginRequest) -> dict[str, Any]:
 
     if is_supabase_configured():
         sb = get_supabase_admin()
-        if sb is None:
+        auth_sb = create_supabase_auth_client()
+        if sb is None or auth_sb is None:
             raise HTTPException(status_code=500, detail="Supabase client is not initialized")
         try:
-            res = sb.auth.sign_in_with_password({"email": email, "password": payload.password})
+            res = auth_sb.auth.sign_in_with_password({"email": email, "password": payload.password})
         except Exception as exc:
             err_msg = str(exc)
             if "Invalid login credentials" in err_msg or "invalid_credentials" in err_msg:
@@ -307,11 +309,11 @@ def admin_refresh(payload: RefreshRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Refresh token is required")
     if not is_supabase_configured():
         raise HTTPException(status_code=401, detail="Session refresh requires Supabase Auth")
-    sb = get_supabase_admin()
-    if sb is None:
+    auth_sb = create_supabase_auth_client()
+    if auth_sb is None:
         raise HTTPException(status_code=500, detail="Supabase client is not initialized")
     try:
-        res = sb.auth.refresh_session(payload.refresh_token.strip())
+        res = auth_sb.auth.refresh_session(payload.refresh_token.strip())
     except Exception:
         raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
     if not res or not res.user or not res.session:
@@ -339,18 +341,23 @@ def admin_forgot_password(payload: ForgotPasswordRequest, request: Request) -> d
         return {"status": "ok", "message": generic_msg}
 
     sb = get_supabase_admin()
-    if sb is None:
+    auth_sb = create_supabase_auth_client()
+    if sb is None or auth_sb is None:
         raise HTTPException(status_code=500, detail="Supabase client is not initialized")
 
-    rows = (
-        sb.table("admin_users")
-        .select("id,email,full_name,role_name,is_active,auth_user_id")
-        .ilike("email", email)
-        .limit(1)
-        .execute()
-        .data
-        or []
-    )
+    try:
+        rows = (
+            sb.table("admin_users")
+            .select("id,email,full_name,role_name,is_active,auth_user_id")
+            .ilike("email", email)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to query admin_users: {exc}")
+
     if not rows or not rows[0].get("is_active", False):
         return {"status": "ok", "message": generic_msg}
 
@@ -363,7 +370,7 @@ def admin_forgot_password(payload: ForgotPasswordRequest, request: Request) -> d
         redirect_url = str(request.base_url).rstrip("/") + "/"
 
     try:
-        sb.auth.reset_password_for_email(admin_row["email"], {"redirect_to": redirect_url})
+        auth_sb.auth.reset_password_for_email(admin_row["email"], {"redirect_to": redirect_url})
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Could not send reset link: {exc}")
 
@@ -460,10 +467,11 @@ def admin_change_password(payload: ChangePasswordRequest, admin: dict = Depends(
 
     if is_supabase_configured():
         sb = get_supabase_admin()
-        if sb is None:
+        auth_sb = create_supabase_auth_client()
+        if sb is None or auth_sb is None:
             raise HTTPException(status_code=500, detail="Supabase client is not initialized")
         try:
-            sb.auth.sign_in_with_password({"email": admin["email"], "password": payload.old_password})
+            auth_sb.auth.sign_in_with_password({"email": admin["email"], "password": payload.old_password})
         except Exception:
             raise HTTPException(status_code=400, detail="Current password is incorrect")
         uid = admin.get("auth_user_id")
@@ -548,7 +556,9 @@ def create_admin_account(
         )
         redirect_url = payload.redirect_to.strip() or (str(request.base_url).rstrip("/") + "/")
         try:
-            sb.auth.reset_password_for_email(email, {"redirect_to": redirect_url})
+            auth_sb = create_supabase_auth_client()
+            if auth_sb is not None:
+                auth_sb.auth.reset_password_for_email(email, {"redirect_to": redirect_url})
         except Exception:
             pass
         log_audit(admin["email"], admin["role"], "CREATE_ADMIN", "admin_users", email, f"Created {role} account for {full_name}")

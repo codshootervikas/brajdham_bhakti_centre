@@ -80,8 +80,15 @@ async function api(path, options = {}, _retried = false) {
     throw new Error(err.detail || "Session expired. Please sign in again.");
   }
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "Request failed");
+    const rawText = await res.text().catch(() => "");
+    let detail = "";
+    try {
+      const parsed = JSON.parse(rawText);
+      detail = parsed.detail || parsed.message || "";
+    } catch {
+      detail = rawText.slice(0, 220).trim();
+    }
+    throw new Error(detail || res.statusText || `HTTP ${res.status} error`);
   }
   const contentType = res.headers.get("content-type") || "";
   if (contentType.includes("application/json")) return res.json();
