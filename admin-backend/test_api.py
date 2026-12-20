@@ -51,6 +51,21 @@ def run_tests() -> None:
         assert len(sync_json["banners"]) >= 1
         assert len(sync_json["events"]) >= 1
 
+        # 7. Mobile Login Validation Checks
+        bad_mob = client.post(
+            "/api/mobile/login-with-mobile",
+            json={"mobile_number": "123", "password": "Password1"},
+        )
+        assert bad_mob.status_code == 400
+        assert bad_mob.json()["detail"] == "Please enter a valid mobile number."
+
+        empty_pw = client.post(
+            "/api/mobile/login-with-mobile",
+            json={"mobile_number": "+919876543210", "password": ""},
+        )
+        assert empty_pw.status_code == 400
+        assert empty_pw.json()["detail"] == "Please enter your password."
+
     print("ALL FASTAPI TESTS PASSED")
 
 

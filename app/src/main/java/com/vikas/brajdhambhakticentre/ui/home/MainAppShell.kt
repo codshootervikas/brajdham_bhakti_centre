@@ -77,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vikas.brajdhambhakticentre.R
+import com.vikas.brajdhambhakticentre.ui.auth.CompleteProfileScreen
 import com.vikas.brajdhambhakticentre.ui.auth.DevoteeProfile
 import com.vikas.brajdhambhakticentre.ui.auth.DevoteeWelcomeScreen
 import kotlinx.coroutines.launch
@@ -88,7 +89,12 @@ fun MainAppShell(
     onSignOut: () -> Unit,
     onShowSnackbar: (String) -> Unit,
     modifier: Modifier = Modifier,
-    onDeleteAccount: (() -> Unit)? = null
+    onUpdateProfile: ((DevoteeProfile) -> Unit)? = null,
+    onChangePassword: ((String, String) -> Unit)? = null,
+    onSwitchAccount: (() -> Unit)? = null,
+    onDeleteAccount: (() -> Unit)? = null,
+    networkError: String? = null,
+    onDismissError: () -> Unit = {}
 ) {
     val initialTarget = rememberSaveable(devotee.dailyJapaRounds) {
         parseTargetRounds(devotee.dailyJapaRounds)
@@ -105,6 +111,7 @@ fun MainAppShell(
     var ekadashiReminders by rememberSaveable { mutableStateOf(setOf("ekadashi_1")) }
     var notifications by rememberSaveable { mutableStateOf(SpiritualContentRepository.initialNotifications) }
     var showNotificationsDialog by rememberSaveable { mutableStateOf(false) }
+    var isEditingProfile by rememberSaveable { mutableStateOf(false) }
     var syncedContent by remember { mutableStateOf<SyncedMobileContent?>(null) }
 
     LaunchedEffect(Unit) {
@@ -125,12 +132,26 @@ fun MainAppShell(
     val scope = rememberCoroutineScope()
     val unreadCount = notifications.count { it.isUnread }
 
-    BackHandler(enabled = selectedFeature != null || drawerState.isOpen || currentTab != MainTab.HOME) {
+    BackHandler(enabled = isEditingProfile || selectedFeature != null || drawerState.isOpen || currentTab != MainTab.HOME) {
         when {
+            isEditingProfile -> isEditingProfile = false
             selectedFeature != null -> selectedFeature = null
             drawerState.isOpen -> scope.launch { drawerState.close() }
             currentTab != MainTab.HOME -> currentTab = MainTab.HOME
         }
+    }
+
+    if (isEditingProfile) {
+        CompleteProfileScreen(
+            initialProfile = devotee,
+            isEditing = true,
+            onSubmitProfile = { updated, _ ->
+                onUpdateProfile?.invoke(updated)
+                isEditingProfile = false
+            },
+            onSwitchAccountOrSignOut = { isEditingProfile = false }
+        )
+        return
     }
 
     if (showNotificationsDialog) {
@@ -437,7 +458,12 @@ fun MainAppShell(
                             DevoteeWelcomeScreen(
                                 devotee = devotee,
                                 onSignOut = onSignOut,
-                                onDeleteAccount = onDeleteAccount
+                                onEditProfile = { isEditingProfile = true },
+                                onChangePassword = onChangePassword,
+                                onSwitchAccount = onSwitchAccount,
+                                onDeleteAccount = onDeleteAccount,
+                                networkError = networkError,
+                                onDismissError = onDismissError
                             )
                         }
                     }

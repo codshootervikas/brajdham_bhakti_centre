@@ -57,16 +57,13 @@ fun LoginScreen(
     networkError: String? = null,
     onRetry: () -> Unit = {},
     onDismissError: () -> Unit = {},
-    onForgotPassword: (String) -> Unit = {},
-    onSendOtp: (String) -> Unit = {},
-    onVerifyOtp: (String, String) -> Unit = { _, _ -> }
+    onForgotPassword: (String) -> Unit = {}
 ) {
     var mobileOrEmail by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var showErrors by rememberSaveable { mutableStateOf(false) }
     var showForgotDialog by rememberSaveable { mutableStateOf(false) }
-    var showOtpDialog by rememberSaveable { mutableStateOf(false) }
 
     if (showForgotDialog) {
         var resetEmail by rememberSaveable { mutableStateOf(mobileOrEmail) }
@@ -98,61 +95,16 @@ fun LoginScreen(
         )
     }
 
-    if (showOtpDialog) {
-        var otpTarget by rememberSaveable { mutableStateOf(mobileOrEmail) }
-        var otpCode by rememberSaveable { mutableStateOf("") }
-        var otpSent by rememberSaveable { mutableStateOf(false) }
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showOtpDialog = false },
-            title = { Text("Sign In with OTP") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = otpTarget,
-                        onValueChange = { otpTarget = it },
-                        label = { Text("Email or +91 Mobile Number") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (otpSent) {
-                        OutlinedTextField(
-                            value = otpCode,
-                            onValueChange = { otpCode = it },
-                            label = { Text("6-Digit OTP Code") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (!otpSent && otpTarget.trim().isNotEmpty()) {
-                            onSendOtp(otpTarget.trim())
-                            otpSent = true
-                        } else if (otpSent && otpCode.trim().length >= 4) {
-                            onVerifyOtp(otpTarget.trim(), otpCode.trim())
-                            showOtpDialog = false
-                        }
-                    }
-                ) { Text(if (otpSent) "Verify OTP" else "Send OTP") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showOtpDialog = false }) { Text("Cancel") }
-            }
-        )
-    }
-
     val focusManager = LocalFocusManager.current
     val trimmedIdentifier = mobileOrEmail.trim()
-    val isMobileOrEmailValid = if (trimmedIdentifier.contains("@")) {
+    val isEmail = trimmedIdentifier.contains("@")
+    val digits = trimmedIdentifier.filter { it.isDigit() }
+    val isMobileOrEmailValid = if (isEmail) {
         android.util.Patterns.EMAIL_ADDRESS.matcher(trimmedIdentifier).matches()
     } else {
-        trimmedIdentifier.count { it.isDigit() } >= 10
+        digits.length == 10 || (digits.length == 12 && digits.startsWith("91")) || (digits.length == 11 && digits.startsWith("0"))
     }
-    val isPasswordValid = password.length >= 6
+    val isPasswordNotEmpty = password.isNotBlank()
 
     Surface(
         modifier = modifier.fillMaxSize(),
@@ -196,8 +148,8 @@ fun LoginScreen(
                         value = mobileOrEmail,
                         onValueChange = { mobileOrEmail = it },
                         enabled = !isLoading,
-                        label = { Text("Mobile Number or Email *") },
-                        placeholder = { Text("Enter 10-digit mobile or email") },
+                        label = { Text("Email Address or Mobile Number") },
+                        placeholder = { Text("Enter email or mobile (+91 optional)") },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Outlined.Phone,
@@ -206,7 +158,12 @@ fun LoginScreen(
                         },
                         isError = showErrors && !isMobileOrEmailValid,
                         supportingText = if (showErrors && !isMobileOrEmailValid) {
-                            { Text("Enter a valid 10-digit mobile number or email address") }
+                            {
+                                Text(
+                                    if (isEmail) "Please enter a valid email address."
+                                    else "Please enter a valid mobile number."
+                                )
+                            }
                         } else null,
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
@@ -248,9 +205,9 @@ fun LoginScreen(
                         } else {
                             PasswordVisualTransformation()
                         },
-                        isError = showErrors && !isPasswordValid,
-                        supportingText = if (showErrors && !isPasswordValid) {
-                            { Text("Password must be at least 6 characters") }
+                        isError = showErrors && !isPasswordNotEmpty,
+                        supportingText = if (showErrors && !isPasswordNotEmpty) {
+                            { Text("Please enter your password.") }
                         } else null,
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
@@ -261,7 +218,7 @@ fun LoginScreen(
                             onDone = {
                                 focusManager.clearFocus()
                                 showErrors = true
-                                if (isMobileOrEmailValid && isPasswordValid) {
+                                if (isMobileOrEmailValid && isPasswordNotEmpty) {
                                     onSignIn(trimmedIdentifier, password)
                                 }
                             }
@@ -272,14 +229,8 @@ fun LoginScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.End
                     ) {
-                        TextButton(
-                            onClick = { showOtpDialog = true },
-                            enabled = !isLoading
-                        ) {
-                            Text("Sign in with OTP")
-                        }
                         TextButton(
                             onClick = { showForgotDialog = true },
                             enabled = !isLoading
@@ -292,7 +243,7 @@ fun LoginScreen(
                         onClick = {
                             focusManager.clearFocus()
                             showErrors = true
-                            if (isMobileOrEmailValid && isPasswordValid) {
+                            if (isMobileOrEmailValid && isPasswordNotEmpty) {
                                 onSignIn(trimmedIdentifier, password)
                             }
                         },
@@ -310,12 +261,12 @@ fun LoginScreen(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "Signing In...",
+                                text = "Logging in...",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
                             )
                         } else {
                             Text(
-                                text = "Sign In",
+                                text = "Login",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
                             )
                         }
@@ -352,7 +303,7 @@ fun LoginScreen(
                             enabled = !isLoading
                         ) {
                             Text(
-                                text = "Register",
+                                text = "Register Now",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
                             )
                         }

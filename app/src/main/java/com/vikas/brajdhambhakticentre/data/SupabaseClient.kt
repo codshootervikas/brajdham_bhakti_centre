@@ -13,6 +13,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.Instant
 
 data class SupabaseAuthResult(
     val userId: String,
@@ -22,8 +23,8 @@ data class SupabaseAuthResult(
 )
 
 /**
- * Lightweight Supabase Auth + PostgREST client using only the public Anon Key.
- * Never embeds the Service Role Key in the mobile application.
+ * Lightweight Supabase Auth + PostgREST client using only the public Anon/Publishable Key.
+ * Never embeds the Service Role / Secret Key in the mobile application.
  */
 object SupabaseClient {
 
@@ -36,6 +37,91 @@ object SupabaseClient {
     val isConfigured: Boolean
         get() = baseUrl.startsWith("http") && anonKey.isNotBlank()
 
+    suspend fun signInWithGoogleIdToken(
+        idToken: String,
+        rawNonce: String,
+        fallbackName: String = "",
+        fallbackEmail: String = "",
+        fallbackPicture: String = ""
+    ): Result<SupabaseAuthResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = JSONObject().apply {
+                put("provider", "google")
+                put("id_token", idToken)
+                put("nonce", rawNonce)
+            }
+            val resp = postJson("$baseUrl/auth/v1/token?grant_type=id_token", payload)
+            val baseAuth = parseAuthResponse(resp)
+
+            val existingProfile = if (baseAuth.userId.isNotBlank() && baseAuth.accessToken.isNotBlank()) {
+                fetchUserProfile(baseAuth.accessToken, baseAuth.userId)
+            } else null
+
+            val mergedProfile = existingProfile?.copy(
+                signedInWithGoogle = true,
+                email = existingProfile.email.ifBlank { baseAuth.profile.email.ifBlank { fallbackEmail } },
+                fullName = existingProfile.fullName.ifBlank { baseAuth.profile.fullName.ifBlank { fallbackName } },
+                profilePictureUrl = existingProfile.profilePictureUrl.ifBlank {
+                    baseAuth.profile.profilePictureUrl.ifBlank { fallbackPicture }
+                }
+            ) ?: baseAuth.profile.copy(
+                userId = baseAuth.userId,
+                fullName = baseAuth.profile.fullName.ifBlank { fallbackName },
+                email = baseAuth.profile.email.ifBlank { fallbackEmail },
+                profilePictureUrl = baseAuth.profile.profilePictureUrl.ifBlank { fallbackPicture },
+                signedInWithGoogle = true,
+                registrationCompleted = false
+            )
+
+            baseAuth.copy(profile = mergedProfile)
+        }
+    }
+
+    suspend fun lookupEmailByMobile(mobile: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val digits = mobile.filter { it.isDigit() }
+            val normalized = if (digits.length >= 10) digits.takeLast(10) else digits
+            val conn = (URL("$baseUrl/rest/v1/rpc/lookup_email_by_mobile").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5000
+                readTimeout = 5000
+                doOutput = true
+                setRequestProperty("apikey", anonKey)
+                setRequestProperty("Authorization", "Bearer $anonKey")
+                setRequestProperty("Content-Type", "application/json")
+            }
+            val payload = JSONObject().apply { put("p_mobile", normalized) }
+            conn.outputStream.bufferedWriter().use { it.write(payload.toString()) }
+            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+            val raw = stream?.bufferedReader()?.use { it.readText() }?.trim().orEmpty()
+            if (conn.responseCode !in 200..299) {
+                throw IllegalStateException("RPC_UNAVAILABLE")
+            }
+            val email = raw.trim('"')
+            if (email.isBlank() || email == "null") {
+                throw IllegalStateException("Invalid mobile number or password.")
+            }
+            email
+        }
+    }
+
+    suspend fun verifyOldPasswordAndChange(
+        email: String,
+        oldPassword: String,
+        newPassword: String
+    ): Result<SupabaseAuthResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (email.isBlank()) {
+                throw IllegalStateException("Registered email is required to verify your current password.")
+            }
+            val verified = signInWithEmail(email, oldPassword).getOrElse {
+                throw IllegalStateException("Current password is incorrect.")
+            }
+            updatePassword(verified.accessToken, newPassword).getOrThrow()
+            verified
+        }
+    }
+
     suspend fun signInWithEmail(email: String, password: String): Result<SupabaseAuthResult> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -44,7 +130,11 @@ object SupabaseClient {
                     put("password", password)
                 }
                 val resp = postJson("$baseUrl/auth/v1/token?grant_type=password", payload)
-                parseAuthResponse(resp)
+                val baseAuth = parseAuthResponse(resp)
+                val existing = if (baseAuth.userId.isNotBlank() && baseAuth.accessToken.isNotBlank()) {
+                    fetchUserProfile(baseAuth.accessToken, baseAuth.userId)
+                } else null
+                if (existing != null) baseAuth.copy(profile = existing) else baseAuth
             }
         }
 
@@ -68,54 +158,58 @@ object SupabaseClient {
             val resp = postJson("$baseUrl/auth/v1/signup", payload)
             val authResult = parseAuthResponse(resp, fallbackProfile = profile)
             if (authResult.accessToken.isNotBlank() && authResult.userId.isNotBlank()) {
-                upsertUserProfile(authResult.accessToken, authResult.userId, profile, email)
+                upsertUserProfile(
+                    accessToken = authResult.accessToken,
+                    userId = authResult.userId,
+                    profile = profile.copy(userId = authResult.userId, email = email, registrationCompleted = true)
+                )
             }
             authResult
         }
     }
 
-    suspend fun sendOtp(identifier: String): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val payload = JSONObject().apply {
-                if (identifier.contains("@")) {
-                    put("email", identifier.trim())
-                } else {
-                    put("phone", identifier.trim())
-                }
-            }
-            postJson("$baseUrl/auth/v1/otp", payload)
-            Unit
-        }
-    }
-
-    suspend fun verifyOtp(identifier: String, otpCode: String): Result<SupabaseAuthResult> =
+    suspend fun refreshSession(refreshToken: String): Result<SupabaseAuthResult> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val isEmail = identifier.contains("@")
                 val payload = JSONObject().apply {
-                    if (isEmail) {
-                        put("email", identifier.trim())
-                        put("type", "email")
-                    } else {
-                        put("phone", identifier.trim())
-                        put("type", "sms")
-                    }
-                    put("token", otpCode.trim())
+                    put("refresh_token", refreshToken)
                 }
-                val resp = postJson("$baseUrl/auth/v1/verify", payload)
-                parseAuthResponse(resp)
+                val resp = postJson("$baseUrl/auth/v1/token?grant_type=refresh_token", payload)
+                val baseAuth = parseAuthResponse(resp)
+                val existing = if (baseAuth.userId.isNotBlank() && baseAuth.accessToken.isNotBlank()) {
+                    fetchUserProfile(baseAuth.accessToken, baseAuth.userId)
+                } else null
+                if (existing != null) baseAuth.copy(profile = existing) else baseAuth
             }
         }
 
-    suspend fun sendPasswordReset(email: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun sendPasswordReset(
+        email: String,
+        redirectTo: String = "brajdham://auth/reset-password"
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            val encodedRedirect = java.net.URLEncoder.encode(redirectTo, "UTF-8")
             val payload = JSONObject().apply {
                 put("email", email.trim())
             }
-            postJson("$baseUrl/auth/v1/recover", payload)
+            postJson("$baseUrl/auth/v1/recover?redirect_to=$encodedRedirect", payload)
             Unit
         }
     }
+
+    suspend fun updatePassword(accessToken: String, newPassword: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (!isConfigured || accessToken.isBlank()) {
+                    throw IllegalStateException("Missing authenticated session.")
+                }
+                val payload = JSONObject().apply {
+                    put("password", newPassword)
+                }
+                putJson("$baseUrl/auth/v1/user", payload, accessToken)
+                Unit
+            }
+        }
 
     suspend fun signOut(accessToken: String) = withContext(Dispatchers.IO) {
         if (!isConfigured || accessToken.isBlank()) return@withContext
@@ -131,37 +225,95 @@ object SupabaseClient {
         }
     }
 
+    suspend fun fetchUserProfile(accessToken: String, userId: String): DevoteeProfile? =
+        withContext(Dispatchers.IO) {
+            if (!isConfigured || accessToken.isBlank() || userId.isBlank()) return@withContext null
+            runCatching {
+                val arr = getJsonArray(
+                    url = "$baseUrl/rest/v1/user_profiles?id=eq.$userId&select=*&limit=1",
+                    bearerToken = accessToken
+                )
+                if (arr.length() == 0) return@runCatching null
+                val row = arr.getJSONObject(0)
+                val journeyLabel = row.optString("spiritual_journey", "")
+                val journey = SpiritualJourneyStage.entries.firstOrNull {
+                    it.label.equals(journeyLabel, ignoreCase = true) || it.name == journeyLabel
+                }
+                DevoteeProfile(
+                    userId = row.optString("id", userId),
+                    fullName = row.optString("full_name", ""),
+                    email = row.optString("email", ""),
+                    mobileNumber = row.optString("mobile_number", ""),
+                    dateOfBirth = row.optString("date_of_birth", ""),
+                    gender = row.optString("gender", ""),
+                    city = row.optString("city", ""),
+                    state = row.optString("state", ""),
+                    country = row.optString("country", "India").ifBlank { "India" },
+                    preferredLanguage = row.optString("preferred_language", ""),
+                    profilePictureUrl = row.optString("profile_picture_url", ""),
+                    spiritualName = row.optString("spiritual_name", ""),
+                    associatedTemple = row.optString("associated_temple", ""),
+                    dailyJapaRounds = row.optString("daily_japa_rounds", ""),
+                    mentorName = row.optString("mentor_name", ""),
+                    spiritualInterests = row.optString("spiritual_interests", ""),
+                    spiritualJourney = journey,
+                    agreedToTerms = row.optBoolean("agreed_to_terms", false),
+                    acceptedPrivacyPolicy = row.optBoolean("accepted_privacy_policy", false),
+                    registrationCompleted = row.optBoolean("registration_completed", false),
+                    accountStatus = row.optString("status", "active"),
+                    signedInWithGoogle = true
+                )
+            }.getOrNull()
+        }
+
     suspend fun upsertUserProfile(
         accessToken: String,
         userId: String,
-        profile: DevoteeProfile,
-        email: String = ""
-    ) = withContext(Dispatchers.IO) {
-        if (!isConfigured || accessToken.isBlank()) return@withContext
-        val payload = JSONObject().apply {
-            put("id", userId)
-            put("full_name", profile.fullName)
-            put("email", email)
-            put("mobile_number", profile.mobileNumber)
-            put("spiritual_name", profile.spiritualName)
-            put("city", profile.city)
-            put("spiritual_journey", profile.spiritualJourney?.label ?: "New to spirituality")
-            put("daily_japa_rounds", profile.dailyJapaRounds.ifBlank { "4 rounds" })
-            put("preferred_language", profile.preferredLanguage.ifBlank { "English" })
-            put("agreed_to_terms", profile.agreedToTerms)
+        profile: DevoteeProfile
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!isConfigured || accessToken.isBlank() || userId.isBlank()) {
+                return@runCatching
+            }
+            val payload = JSONObject().apply {
+                put("id", userId)
+                put("full_name", profile.fullName)
+                put("email", profile.email)
+                put("mobile_number", profile.mobileNumber)
+                put("date_of_birth", profile.dateOfBirth)
+                put("gender", profile.gender)
+                put("city", profile.city)
+                put("state", profile.state)
+                put("country", profile.country.ifBlank { "India" })
+                put("preferred_language", profile.preferredLanguage.ifBlank { "English" })
+                put("profile_picture_url", profile.profilePictureUrl)
+                put("spiritual_name", profile.spiritualName)
+                put("associated_temple", profile.associatedTemple)
+                put("daily_japa_rounds", profile.dailyJapaRounds.ifBlank { "4 rounds" })
+                put("mentor_name", profile.mentorName)
+                put("spiritual_interests", profile.spiritualInterests)
+                put("spiritual_journey", profile.spiritualJourney?.label ?: "New to spirituality")
+                put("agreed_to_terms", profile.agreedToTerms)
+                put("accepted_privacy_policy", profile.acceptedPrivacyPolicy)
+                put("registration_completed", profile.registrationCompleted)
+                put("last_login_at", Instant.now().toString())
+            }
+            val conn = (URL("$baseUrl/rest/v1/user_profiles").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5000
+                readTimeout = 5000
+                doOutput = true
+                setRequestProperty("apikey", anonKey)
+                setRequestProperty("Authorization", "Bearer $accessToken")
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Prefer", "resolution=merge-duplicates")
+            }
+            conn.outputStream.bufferedWriter().use { it.write(payload.toString()) }
+            if (conn.responseCode !in 200..299) {
+                val err = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                throw IllegalStateException("Failed to save profile (${conn.responseCode}): $err")
+            }
         }
-        val conn = (URL("$baseUrl/rest/v1/user_profiles").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 4000
-            readTimeout = 4000
-            doOutput = true
-            setRequestProperty("apikey", anonKey)
-            setRequestProperty("Authorization", "Bearer $accessToken")
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("Prefer", "resolution=merge-duplicates")
-        }
-        conn.outputStream.bufferedWriter().use { it.write(payload.toString()) }
-        conn.responseCode
     }
 
     suspend fun fetchLiveContent(): SyncedMobileContent? = withContext(Dispatchers.IO) {
@@ -229,10 +381,20 @@ object SupabaseClient {
         val refreshToken = json.optString("refresh_token", "")
         val userObj = json.optJSONObject("user")
         val userId = userObj?.optString("id", "").orEmpty()
+        val email = userObj?.optString("email", "").orEmpty()
         val meta = userObj?.optJSONObject("user_metadata")
+        val metaName = meta?.optString("full_name", "")
+            ?.ifBlank { meta.optString("name", "") }
+            .orEmpty()
+        val metaPic = meta?.optString("avatar_url", "")
+            ?.ifBlank { meta.optString("picture", "") }
+            .orEmpty()
         val profile = fallbackProfile ?: DevoteeProfile(
-            fullName = meta?.optString("full_name", "Devotee").orEmpty().ifBlank { "Devotee" },
+            userId = userId,
+            fullName = metaName.ifBlank { "Devotee" },
+            email = email,
             mobileNumber = meta?.optString("mobile_number", "").orEmpty(),
+            profilePictureUrl = metaPic,
             spiritualJourney = SpiritualJourneyStage.NEW_TO_SPIRITUALITY,
             agreedToTerms = true
         )
@@ -242,30 +404,63 @@ object SupabaseClient {
     private fun postJson(url: String, body: JSONObject): JSONObject {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 5000
-            readTimeout = 5000
+            connectTimeout = 6000
+            readTimeout = 6000
             doOutput = true
             setRequestProperty("apikey", anonKey)
             setRequestProperty("Content-Type", "application/json")
         }
         conn.outputStream.bufferedWriter().use { it.write(body.toString()) }
         val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
-        val text = stream.bufferedReader().use { it.readText() }
+        val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
         val json = if (text.isBlank()) JSONObject() else JSONObject(text)
+        if (conn.responseCode == 429) {
+            throw IllegalStateException("Too many attempts. Please wait a moment before trying again.")
+        }
         if (conn.responseCode !in 200..299) {
-            val msg = json.optString("msg", json.optString("error_description", "Authentication failed"))
+            val rawMsg = json.optString("msg", json.optString("error_description", json.optString("message", "Authentication failed")))
+            val friendly = when {
+                rawMsg.contains("Invalid login credentials", ignoreCase = true) ||
+                    rawMsg.contains("invalid_grant", ignoreCase = true) ->
+                    "Incorrect password. Please try again."
+                else -> rawMsg
+            }
+            throw IllegalStateException(friendly)
+        }
+        return json
+    }
+
+    private fun putJson(url: String, body: JSONObject, bearerToken: String): JSONObject {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "PUT"
+            connectTimeout = 6000
+            readTimeout = 6000
+            doOutput = true
+            setRequestProperty("apikey", anonKey)
+            setRequestProperty("Authorization", "Bearer $bearerToken")
+            setRequestProperty("Content-Type", "application/json")
+        }
+        conn.outputStream.bufferedWriter().use { it.write(body.toString()) }
+        val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+        val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        val json = if (text.isBlank()) JSONObject() else JSONObject(text)
+        if (conn.responseCode == 429) {
+            throw IllegalStateException("Too many attempts. Please wait a moment before trying again.")
+        }
+        if (conn.responseCode !in 200..299) {
+            val msg = json.optString("msg", json.optString("error_description", json.optString("message", "Password update failed")))
             throw IllegalStateException(msg)
         }
         return json
     }
 
-    private fun getJsonArray(url: String): JSONArray {
+    private fun getJsonArray(url: String, bearerToken: String = anonKey): JSONArray {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 3500
-            readTimeout = 3500
+            connectTimeout = 4000
+            readTimeout = 4000
             setRequestProperty("apikey", anonKey)
-            setRequestProperty("Authorization", "Bearer $anonKey")
+            setRequestProperty("Authorization", "Bearer $bearerToken")
         }
         if (conn.responseCode !in 200..299) return JSONArray()
         val text = conn.inputStream.bufferedReader().use { it.readText() }

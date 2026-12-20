@@ -8,14 +8,27 @@ enum class SpiritualJourneyStage(val label: String) {
 }
 
 data class DevoteeProfile(
+    val userId: String = "",
     val fullName: String = "",
+    val email: String = "",
     val mobileNumber: String = "",
-    val spiritualName: String = "",
+    val dateOfBirth: String = "",
+    val gender: String = "",
     val city: String = "",
-    val spiritualJourney: SpiritualJourneyStage? = null,
-    val dailyJapaRounds: String = "",
+    val state: String = "",
+    val country: String = "India",
     val preferredLanguage: String = "",
+    val profilePictureUrl: String = "",
+    val spiritualName: String = "",
+    val associatedTemple: String = "",
+    val dailyJapaRounds: String = "",
+    val mentorName: String = "",
+    val spiritualInterests: String = "",
+    val spiritualJourney: SpiritualJourneyStage? = null,
     val agreedToTerms: Boolean = false,
+    val acceptedPrivacyPolicy: Boolean = false,
+    val registrationCompleted: Boolean = false,
+    val accountStatus: String = "active",
     val signedInWithGoogle: Boolean = false
 )
 
@@ -41,9 +54,17 @@ val preferredLanguageOptions = listOf(
     "Odia (ଓଡ଼ିଆ)"
 )
 
+val genderOptions = listOf(
+    "Prefer not to say",
+    "Male",
+    "Female"
+)
+
 enum class AuthRoute {
     SPLASH,
     LOGIN,
     REGISTER,
+    COMPLETE_REGISTRATION,
+    RESET_PASSWORD,
     WELCOME
 }

@@ -1,6 +1,7 @@
 package com.vikas.brajdhambhakticentre
 
 import android.app.Application
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -31,9 +32,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.vikas.brajdhambhakticentre.ui.auth.AuthRoute
 import com.vikas.brajdhambhakticentre.ui.auth.AuthViewModel
+import com.vikas.brajdhambhakticentre.ui.auth.CompleteProfileScreen
 import com.vikas.brajdhambhakticentre.ui.auth.DevoteeProfile
 import com.vikas.brajdhambhakticentre.ui.auth.LoginScreen
 import com.vikas.brajdhambhakticentre.ui.auth.RegisterScreen
+import com.vikas.brajdhambhakticentre.ui.auth.ResetPasswordScreen
 import com.vikas.brajdhambhakticentre.ui.auth.SplashScreen
 import com.vikas.brajdhambhakticentre.ui.home.MainAppShell
 import com.vikas.brajdhambhakticentre.ui.theme.BrajdhamBhaktiCentreTheme
@@ -49,11 +52,17 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        intent?.data?.toString()?.let { authViewModel.handleDeepLinkUri(it) }
         setContent {
             BrajdhamBhaktiCentreTheme {
                 BrajdhamAuthApp(viewModel = authViewModel)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.data?.toString()?.let { authViewModel.handleDeepLinkUri(it) }
     }
 }
 
@@ -122,7 +131,7 @@ fun BrajdhamAuthApp(viewModel: AuthViewModel) {
                                 viewModel.signIn(mobileOrEmail, password)
                             },
                             onContinueWithGoogle = {
-                                viewModel.continueWithGoogle()
+                                viewModel.signInWithGoogle(context)
                             },
                             onNavigateToRegister = {
                                 viewModel.navigateTo(AuthRoute.REGISTER)
@@ -132,9 +141,7 @@ fun BrajdhamAuthApp(viewModel: AuthViewModel) {
                             networkError = uiState.networkError,
                             onRetry = { viewModel.retryLastAction() },
                             onDismissError = { viewModel.dismissNetworkError() },
-                            onForgotPassword = { email -> viewModel.sendPasswordReset(email) },
-                            onSendOtp = { id -> viewModel.sendOtp(id) },
-                            onVerifyOtp = { id, code -> viewModel.verifyOtp(id, code) }
+                            onForgotPassword = { email -> viewModel.sendPasswordReset(email) }
                         )
                     }
 
@@ -144,7 +151,7 @@ fun BrajdhamAuthApp(viewModel: AuthViewModel) {
                                 viewModel.register(profile)
                             },
                             onContinueWithGoogle = {
-                                viewModel.continueWithGoogle()
+                                viewModel.signInWithGoogle(context)
                             },
                             onNavigateToLogin = {
                                 viewModel.navigateBack()
@@ -157,11 +164,52 @@ fun BrajdhamAuthApp(viewModel: AuthViewModel) {
                         )
                     }
 
+                    AuthRoute.COMPLETE_REGISTRATION -> {
+                        CompleteProfileScreen(
+                            initialProfile = uiState.devotee ?: DevoteeProfile(),
+                            onSubmitProfile = { completed, password ->
+                                viewModel.completeRegistration(completed, password)
+                            },
+                            onSwitchAccountOrSignOut = {
+                                viewModel.signOut(context)
+                            },
+                            isLoading = uiState.isLoading,
+                            isOnline = uiState.isOnline,
+                            networkError = uiState.networkError,
+                            onRetry = { viewModel.retryLastAction() },
+                            onDismissError = { viewModel.dismissNetworkError() }
+                        )
+                    }
+
+                    AuthRoute.RESET_PASSWORD -> {
+                        ResetPasswordScreen(
+                            recoveryError = uiState.recoveryError,
+                            onResetPassword = { newPass -> viewModel.submitPasswordReset(newPass) },
+                            onResendRecoveryLink = { email -> viewModel.sendPasswordReset(email) },
+                            onBackToLogin = { viewModel.navigateBack() },
+                            isLoading = uiState.isLoading,
+                            isOnline = uiState.isOnline,
+                            networkError = uiState.networkError,
+                            onRetry = { viewModel.retryLastAction() },
+                            onDismissError = { viewModel.dismissNetworkError() }
+                        )
+                    }
+
                     AuthRoute.WELCOME -> {
                         MainAppShell(
                             devotee = uiState.devotee ?: DevoteeProfile(),
-                            onSignOut = { viewModel.signOut() },
-                            onDeleteAccount = { viewModel.deleteAccount() },
+                            onSignOut = { viewModel.signOut(context) },
+                            onUpdateProfile = { updated -> viewModel.updateProfile(updated) },
+                            onChangePassword = { oldPass, newPass ->
+                                viewModel.changePassword(oldPass, newPass)
+                            },
+                            networkError = uiState.networkError,
+                            onDismissError = { viewModel.dismissNetworkError() },
+                            onSwitchAccount = {
+                                viewModel.signOut(context)
+                                viewModel.signInWithGoogle(context)
+                            },
+                            onDeleteAccount = { viewModel.deleteAccount(context) },
                             onShowSnackbar = { msg ->
                                 coroutineScope.launch {
                                     snackbarHostState.showSnackbar(msg)

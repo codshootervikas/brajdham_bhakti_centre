@@ -25,6 +25,7 @@ from .database import get_db, init_db, utc_now_iso
 from .supabase_client import (
     delete_supabase_user_by_jwt,
     fetch_supabase_mobile_sync,
+    get_supabase_admin,
     is_supabase_configured,
     upload_to_supabase_storage,
 )
@@ -147,6 +148,11 @@ class MobileEventRegisterPayload(BaseModel):
     mobile_number: str
 
 
+class MobileLoginPayload(BaseModel):
+    mobile_number: str
+    password: str
+
+
 class SettingsUpdatePayload(BaseModel):
     settings: dict[str, str]
 
@@ -251,6 +257,21 @@ def list_users(
     status_filter: str = Query(default=""),
     _: dict = Depends(require_permission("users", "view")),
 ) -> list[dict[str, Any]]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            query = sb.table("user_profiles").select("*").order("created_at", desc=True)
+            if status_filter.strip():
+                query = query.eq("status", status_filter.strip())
+            rows = query.execute().data or []
+            if q.strip():
+                needle = q.strip().lower()
+                rows = [
+                    r for r in rows
+                    if needle in f"{r.get('full_name','')} {r.get('email','')} {r.get('mobile_number','')} {r.get('spiritual_name','')} {r.get('city','')}".lower()
+                ]
+            return rows
+
     sql = "SELECT * FROM devotee_users WHERE 1=1"
     params: list[Any] = []
     if q.strip():
@@ -335,12 +356,20 @@ def update_user(
 
 @app.patch("/api/admin/users/{user_id}/status")
 def update_user_status(
-    user_id: int,
+    user_id: str,
     payload: StatusUpdatePayload,
     admin: dict = Depends(require_permission("users", "edit")),
 ) -> dict[str, Any]:
     if payload.status not in {"active", "suspended", "inactive"}:
         raise HTTPException(status_code=400, detail="Invalid status")
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            res = sb.table("user_profiles").update({"status": payload.status}).eq("id", user_id).execute()
+            if not res.data:
+                raise HTTPException(status_code=404, detail="User not found")
+            log_audit(admin["email"], admin["role"], "STATUS", "user_profile", user_id, f"Status -> {payload.status}")
+            return res.data[0]
     with get_db() as conn:
         conn.execute("UPDATE devotee_users SET status = ? WHERE id = ?", (payload.status, user_id))
         row = conn.execute("SELECT * FROM devotee_users WHERE id = ?", (user_id,)).fetchone()
@@ -352,9 +381,19 @@ def update_user_status(
 
 @app.delete("/api/admin/users/{user_id}")
 def delete_user(
-    user_id: int,
+    user_id: str,
     admin: dict = Depends(require_permission("users", "delete")),
 ) -> dict[str, str]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            sb.table("user_profiles").delete().eq("id", user_id).execute()
+            try:
+                sb.auth.admin.delete_user(user_id)
+            except Exception:
+                pass
+            log_audit(admin["email"], admin["role"], "DELETE", "user_profile", user_id, "Deleted Supabase user")
+            return {"status": "deleted"}
     with get_db() as conn:
         res = conn.execute("DELETE FROM devotee_users WHERE id = ?", (user_id,))
     if res.rowcount == 0:
@@ -365,18 +404,24 @@ def delete_user(
 
 @app.get("/api/admin/users/export/csv")
 def export_users_csv(admin: dict = Depends(require_permission("users", "export"))) -> StreamingResponse:
-    with get_db() as conn:
-        rows = conn.execute("SELECT * FROM devotee_users ORDER BY id DESC").fetchall()
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        rows = (sb.table("user_profiles").select("*").order("created_at", desc=True).execute().data or []) if sb else []
+    else:
+        with get_db() as conn:
+            rows = [dict(r) for r in conn.execute("SELECT * FROM devotee_users ORDER BY id DESC").fetchall()]
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow([
-        "ID", "Full Name", "Mobile", "Spiritual Name", "City",
-        "Spiritual Journey", "Daily Japa Rounds", "Preferred Language", "Status", "Mentor",
+        "ID", "Full Name", "Email", "Mobile", "Spiritual Name", "City", "State", "Country",
+        "Spiritual Journey", "Daily Japa Rounds", "Preferred Language", "Registration Completed", "Status", "Mentor",
     ])
     for r in rows:
         writer.writerow([
-            r["id"], r["full_name"], r["mobile_number"], r["spiritual_name"], r["city"],
-            r["spiritual_journey"], r["daily_japa_rounds"], r["preferred_language"], r["status"], r["mentor_name"],
+            r.get("id", ""), r.get("full_name", ""), r.get("email", ""), r.get("mobile_number", ""),
+            r.get("spiritual_name", ""), r.get("city", ""), r.get("state", ""), r.get("country", "India"),
+            r.get("spiritual_journey", ""), r.get("daily_japa_rounds", ""), r.get("preferred_language", ""),
+            r.get("registration_completed", ""), r.get("status", ""), r.get("mentor_name", ""),
         ])
     log_audit(admin["email"], admin["role"], "EXPORT", "devotee_user", "all", "Exported users CSV")
     output.seek(0)
@@ -935,6 +980,62 @@ def mobile_register_event(event_id: int, payload: MobileEventRegisterPayload) ->
         )
         reg_id = cur.lastrowid
     return {"registration_id": reg_id, "status": "registered"}
+
+
+@app.post("/api/mobile/login-with-mobile")
+def mobile_login_with_mobile(payload: MobileLoginPayload) -> dict[str, Any]:
+    digits = "".join(ch for ch in payload.mobile_number if ch.isdigit())
+    if len(digits) < 10 or len(digits) > 15:
+        raise HTTPException(status_code=400, detail="Please enter a valid mobile number.")
+    if not payload.password:
+        raise HTTPException(status_code=400, detail="Please enter your password.")
+
+    norm_10 = digits[-10:]
+    if not is_supabase_configured():
+        raise HTTPException(status_code=503, detail="Authentication service unavailable.")
+
+    sb = get_supabase_admin()
+    if sb is None:
+        raise HTTPException(status_code=503, detail="Authentication service unavailable.")
+
+    rows = (
+        sb.table("user_profiles")
+        .select("*")
+        .eq("registration_completed", True)
+        .execute()
+        .data
+        or []
+    )
+    matched = next(
+        (
+            r
+            for r in rows
+            if "".join(ch for ch in str(r.get("mobile_number", "")) if ch.isdigit())[-10:] == norm_10
+        ),
+        None,
+    )
+    if matched is None or not str(matched.get("email", "")).strip():
+        raise HTTPException(status_code=401, detail="Invalid mobile number or password.")
+
+    if matched.get("status") == "suspended":
+        raise HTTPException(status_code=403, detail="Your account has been suspended. Please contact temple admin.")
+
+    try:
+        auth_res = sb.auth.sign_in_with_password(
+            {"email": matched["email"].strip(), "password": payload.password}
+        )
+    except Exception:
+        raise HTTPException(status_code=401, detail="Incorrect password. Please try again.")
+
+    if not auth_res.session:
+        raise HTTPException(status_code=401, detail="Incorrect password. Please try again.")
+
+    return {
+        "user_id": auth_res.user.id,
+        "access_token": auth_res.session.access_token,
+        "refresh_token": auth_res.session.refresh_token,
+        "profile": matched,
+    }
 
 
 @app.delete("/api/mobile/account")

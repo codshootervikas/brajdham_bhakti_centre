@@ -26,8 +26,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -35,12 +37,18 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,6 +61,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.vikas.brajdhambhakticentre.R
@@ -397,4 +409,123 @@ fun TermsAndPrivacyDialog(onDismiss: () -> Unit) {
             }
         }
     )
+}
+
+enum class PasswordStrength(val label: String, val fraction: Float, val color: Color) {
+    WEAK("Weak (min 8 chars, letters & numbers)", 0.25f, Color(0xFFB91C1C)),
+    FAIR("Fair", 0.50f, Color(0xFFD97706)),
+    GOOD("Good", 0.75f, Color(0xFF2563EB)),
+    STRONG("Strong", 1.0f, Color(0xFF15803D))
+}
+
+fun evaluatePasswordStrength(password: String): PasswordStrength {
+    if (password.length < 8) return PasswordStrength.WEAK
+    val hasUpper = password.any { it.isUpperCase() }
+    val hasLower = password.any { it.isLowerCase() }
+    val hasDigit = password.any { it.isDigit() }
+    val hasSpecial = password.any { !it.isLetterOrDigit() }
+    val score = listOf(hasUpper, hasLower, hasDigit, hasSpecial).count { it }
+    return when {
+        score <= 1 -> PasswordStrength.WEAK
+        score == 2 -> PasswordStrength.FAIR
+        score == 3 -> PasswordStrength.GOOD
+        else -> PasswordStrength.STRONG
+    }
+}
+
+fun isStrongPassword(password: String): Boolean {
+    return password.length >= 8 &&
+        password.any { it.isLetter() } &&
+        password.any { it.isDigit() }
+}
+
+@Composable
+fun PasswordCreationSection(
+    password: String,
+    onPasswordChange: (String) -> Unit,
+    confirmPassword: String,
+    onConfirmPasswordChange: (String) -> Unit,
+    showErrors: Boolean,
+    enabled: Boolean = true,
+    passwordLabel: String = "Create Password *",
+    confirmLabel: String = "Confirm Password *"
+) {
+    var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    var confirmVisible by rememberSaveable { mutableStateOf(false) }
+    val strength = evaluatePasswordStrength(password)
+    val isPasswordValid = isStrongPassword(password)
+    val isMatch = password == confirmPassword && confirmPassword.isNotEmpty()
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(
+            value = password,
+            onValueChange = onPasswordChange,
+            enabled = enabled,
+            label = { Text(passwordLabel) },
+            placeholder = { Text("Minimum 8 characters (letters + numbers)") },
+            leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+            trailingIcon = {
+                TextButton(onClick = { passwordVisible = !passwordVisible }, enabled = enabled) {
+                    Text(if (passwordVisible) "Hide" else "Show", style = MaterialTheme.typography.labelMedium)
+                }
+            },
+            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+            isError = showErrors && !isPasswordValid,
+            supportingText = if (showErrors && !isPasswordValid) {
+                { Text("Password must be at least 8 characters with letters and numbers") }
+            } else null,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Password,
+                imeAction = ImeAction.Next
+            ),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (password.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                LinearProgressIndicator(
+                    progress = { strength.fraction },
+                    color = strength.color,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    strokeCap = StrokeCap.Round,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                )
+                Text(
+                    text = "Password strength: ${strength.label}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = strength.color
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = confirmPassword,
+            onValueChange = onConfirmPasswordChange,
+            enabled = enabled,
+            label = { Text(confirmLabel) },
+            placeholder = { Text("Re-enter password") },
+            leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+            trailingIcon = {
+                TextButton(onClick = { confirmVisible = !confirmVisible }, enabled = enabled) {
+                    Text(if (confirmVisible) "Hide" else "Show", style = MaterialTheme.typography.labelMedium)
+                }
+            },
+            visualTransformation = if (confirmVisible) VisualTransformation.None else PasswordVisualTransformation(),
+            isError = showErrors && !isMatch,
+            supportingText = if (showErrors && !isMatch) {
+                { Text("Passwords do not match") }
+            } else null,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Password,
+                imeAction = ImeAction.Done
+            ),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
 }

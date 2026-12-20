@@ -35,10 +35,79 @@ fun DevoteeWelcomeScreen(
     devotee: DevoteeProfile,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
-    onDeleteAccount: (() -> Unit)? = null
+    onEditProfile: (() -> Unit)? = null,
+    onChangePassword: ((String, String) -> Unit)? = null,
+    onSwitchAccount: (() -> Unit)? = null,
+    onDeleteAccount: (() -> Unit)? = null,
+    networkError: String? = null,
+    onDismissError: () -> Unit = {}
 ) {
-    var showDeleteConfirm by remember {
-        mutableStateOf(false)
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showChangePassword by remember { mutableStateOf(false) }
+
+    if (showChangePassword && onChangePassword != null) {
+        var oldPass by remember { mutableStateOf("") }
+        var oldPassVisible by remember { mutableStateOf(false) }
+        var newPass by remember { mutableStateOf("") }
+        var confirmPass by remember { mutableStateOf("") }
+        var showPassErrors by remember { mutableStateOf(false) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showChangePassword = false },
+            title = { Text("Change Password") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = oldPass,
+                        onValueChange = { oldPass = it },
+                        label = { Text("Old Password *") },
+                        singleLine = true,
+                        visualTransformation = if (oldPassVisible) {
+                            androidx.compose.ui.text.input.VisualTransformation.None
+                        } else {
+                            androidx.compose.ui.text.input.PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            androidx.compose.material3.TextButton(
+                                onClick = { oldPassVisible = !oldPassVisible }
+                            ) {
+                                Text(if (oldPassVisible) "Hide" else "Show")
+                            }
+                        },
+                        isError = showPassErrors && oldPass.isBlank(),
+                        supportingText = if (showPassErrors && oldPass.isBlank()) {
+                            { Text("Enter your current password") }
+                        } else null,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    PasswordCreationSection(
+                        password = newPass,
+                        onPasswordChange = { newPass = it },
+                        confirmPassword = confirmPass,
+                        onConfirmPasswordChange = { confirmPass = it },
+                        showErrors = showPassErrors,
+                        passwordLabel = "New Password *",
+                        confirmLabel = "Confirm New Password *"
+                    )
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        showPassErrors = true
+                        if (oldPass.isNotBlank() && isStrongPassword(newPass) && newPass == confirmPass) {
+                            onChangePassword(oldPass, newPass)
+                            showChangePassword = false
+                        }
+                    }
+                ) { Text("Update") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showChangePassword = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     if (showDeleteConfirm && onDeleteAccount != null) {
@@ -92,6 +161,11 @@ fun DevoteeWelcomeScreen(
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
+                    NetworkErrorBanner(
+                        errorMessage = networkError,
+                        onRetry = { showChangePassword = true },
+                        onDismiss = onDismissError
+                    )
                     Card(
                         shape = RoundedCornerShape(18.dp),
                         colors = CardDefaults.cardColors(
@@ -139,6 +213,51 @@ fun DevoteeWelcomeScreen(
                     }
 
                     Spacer(modifier = Modifier.height(4.dp))
+
+                    if (onEditProfile != null) {
+                        androidx.compose.material3.Button(
+                            onClick = onEditProfile,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                        ) {
+                            Text(
+                                text = "Edit Profile",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
+                    }
+
+                    if (onChangePassword != null) {
+                        OutlinedButton(
+                            onClick = { showChangePassword = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                        ) {
+                            Text(
+                                text = "Change Password",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
+                    }
+
+                    if (onSwitchAccount != null) {
+                        OutlinedButton(
+                            onClick = onSwitchAccount,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                        ) {
+                            Text(
+                                text = "Switch Google Account",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
+                    }
 
                     OutlinedButton(
                         onClick = onSignOut,

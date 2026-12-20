@@ -244,9 +244,9 @@ async function renderUsers() {
               <td>${u.mentor_name || "-"}</td>
               <td><span class="badge ${u.status === "active" ? "success" : "danger"}">${u.status}</span></td>
               <td class="row">
-                ${can("users", "edit") ? `<button class="btn btn-outline btn-sm" onclick="openUserModal(${u.id})">Edit</button>` : ""}
-                ${can("users", "edit") ? `<button class="btn btn-ghost btn-sm" onclick="toggleUserStatus(${u.id}, '${u.status === "active" ? "suspended" : "active"}')">${u.status === "active" ? "Suspend" : "Activate"}</button>` : ""}
-                ${can("users", "delete") ? `<button class="btn btn-danger btn-sm" onclick="deleteUser(${u.id})">Delete</button>` : ""}
+                ${can("users", "edit") ? `<button class="btn btn-outline btn-sm" onclick="openUserModal('${u.id}')">Edit</button>` : ""}
+                ${can("users", "edit") ? `<button class="btn btn-ghost btn-sm" onclick="toggleUserStatus('${u.id}', '${u.status === "active" ? "suspended" : "active"}')">${u.status === "active" ? "Suspend" : "Activate"}</button>` : ""}
+                ${can("users", "delete") ? `<button class="btn btn-danger btn-sm" onclick="deleteUser('${u.id}')">Delete</button>` : ""}
               </td>
             </tr>
           `).join("")}
@@ -267,7 +267,7 @@ window.downloadUsersCsv = async () => {
 };
 
 window.openUserModal = (id = null) => {
-  const u = id ? state.users.find(x => x.id === id) : {};
+  const u = id ? (state.users.find(x => String(x.id) === String(id)) || {}) : {};
   openModal(id ? "Edit Devotee" : "Add Devotee", `
     <form id="user-form" class="stack">
       <label><span>Full Name *</span><input id="u-name" value="${u.full_name || ""}" required /></label>

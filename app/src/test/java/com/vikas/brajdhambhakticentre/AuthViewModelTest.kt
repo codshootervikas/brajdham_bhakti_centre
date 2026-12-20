@@ -6,6 +6,7 @@ import com.vikas.brajdhambhakticentre.ui.auth.ConnectivityChecker
 import com.vikas.brajdhambhakticentre.ui.auth.DevoteeProfile
 import com.vikas.brajdhambhakticentre.ui.auth.SessionStore
 import com.vikas.brajdhambhakticentre.ui.auth.SpiritualJourneyStage
+import com.vikas.brajdhambhakticentre.ui.auth.isStrongPassword
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -27,7 +28,12 @@ class AuthViewModelTest {
 
     private class FakeSessionStore(initial: DevoteeProfile? = null) : SessionStore {
         var stored: DevoteeProfile? = initial
-        override fun saveSession(profile: DevoteeProfile) {
+        override fun saveSession(
+            profile: DevoteeProfile,
+            userId: String,
+            accessToken: String,
+            refreshToken: String
+        ) {
             stored = profile
         }
         override fun loadSession(): DevoteeProfile? = stored
@@ -64,8 +70,12 @@ class AuthViewModelTest {
     }
 
     @Test
-    fun startupWithExistingSessionRoutesToWelcome() {
-        val saved = DevoteeProfile(fullName = "Radha Das", mobileNumber = "9876543210")
+    fun startupWithCompletedSessionRoutesToWelcome() {
+        val saved = DevoteeProfile(
+            fullName = "Radha Das",
+            mobileNumber = "9876543210",
+            registrationCompleted = true
+        )
         val vm = AuthViewModel(
             sessionStore = FakeSessionStore(saved),
             connectivityChecker = FakeConnectivity(true),
@@ -75,6 +85,25 @@ class AuthViewModelTest {
         )
         assertEquals(AuthRoute.WELCOME, vm.uiState.value.currentRoute)
         assertEquals("Radha Das", vm.uiState.value.devotee?.fullName)
+    }
+
+    @Test
+    fun startupWithIncompleteSessionClearsAndRoutesToLogin() {
+        val incomplete = DevoteeProfile(
+            fullName = "Radha Das",
+            email = "radha@example.com",
+            registrationCompleted = false
+        )
+        val store = FakeSessionStore(incomplete)
+        val vm = AuthViewModel(
+            sessionStore = store,
+            connectivityChecker = FakeConnectivity(true),
+            ioDispatcher = testDispatcher,
+            splashDurationMs = 0L,
+            authOperationDelayMs = 0L
+        )
+        assertEquals(AuthRoute.LOGIN, vm.uiState.value.currentRoute)
+        assertNull(store.stored)
     }
 
     @Test
@@ -127,12 +156,14 @@ class AuthViewModelTest {
 
         assertNull(vm.uiState.value.networkError)
         assertEquals(AuthRoute.WELCOME, vm.uiState.value.currentRoute)
-        assertEquals(profile, store.stored)
+        assertTrue(store.stored?.registrationCompleted == true)
     }
 
     @Test
     fun signOutClearsSessionAndReturnsToLogin() {
-        val store = FakeSessionStore(DevoteeProfile(fullName = "Devotee", agreedToTerms = true))
+        val store = FakeSessionStore(
+            DevoteeProfile(fullName = "Devotee", agreedToTerms = true, registrationCompleted = true)
+        )
         val vm = AuthViewModel(
             sessionStore = store,
             connectivityChecker = FakeConnectivity(true),
@@ -146,5 +177,75 @@ class AuthViewModelTest {
         assertNull(store.stored)
         assertNull(vm.uiState.value.devotee)
         assertEquals(AuthRoute.LOGIN, vm.uiState.value.currentRoute)
+    }
+
+    @Test
+    fun incompleteRegistrationCannotBypassToWelcome() {
+        val vm = AuthViewModel(
+            sessionStore = FakeSessionStore(null),
+            connectivityChecker = FakeConnectivity(true),
+            ioDispatcher = testDispatcher,
+            splashDurationMs = 0L,
+            authOperationDelayMs = 0L
+        )
+        vm.navigateTo(AuthRoute.COMPLETE_REGISTRATION)
+        assertEquals(AuthRoute.COMPLETE_REGISTRATION, vm.uiState.value.currentRoute)
+        vm.navigateTo(AuthRoute.WELCOME)
+        assertEquals(AuthRoute.COMPLETE_REGISTRATION, vm.uiState.value.currentRoute)
+    }
+
+    @Test
+    fun suspendedAccountIsBlockedOnStartup() {
+        val suspended = DevoteeProfile(
+            fullName = "Suspended Devotee",
+            registrationCompleted = true,
+            accountStatus = "suspended"
+        )
+        val store = FakeSessionStore(suspended)
+        val vm = AuthViewModel(
+            sessionStore = store,
+            connectivityChecker = FakeConnectivity(true),
+            ioDispatcher = testDispatcher,
+            splashDurationMs = 0L,
+            authOperationDelayMs = 0L
+        )
+        assertEquals(AuthRoute.LOGIN, vm.uiState.value.currentRoute)
+        assertNull(store.stored)
+    }
+
+    @Test
+    fun strongPasswordRequiresEightCharsLettersAndDigits() {
+        assertFalse(isStrongPassword("short1"))
+        assertFalse(isStrongPassword("onlyletters"))
+        assertFalse(isStrongPassword("12345678"))
+        assertTrue(isStrongPassword("Krishna108"))
+    }
+
+    @Test
+    fun signInRejectsNameWithoutEmailOrMobile() {
+        val vm = AuthViewModel(
+            sessionStore = FakeSessionStore(null),
+            connectivityChecker = FakeConnectivity(true),
+            ioDispatcher = testDispatcher,
+            splashDurationMs = 0L,
+            authOperationDelayMs = 0L
+        )
+        vm.signIn("Vikas Sharma", "Krishna108")
+        assertEquals(AuthRoute.LOGIN, vm.uiState.value.currentRoute)
+        assertEquals("Please enter a valid mobile number.", vm.uiState.value.networkError)
+    }
+
+    @Test
+    fun signInRejectsEmptyPasswordWithFriendlyMessage() {
+        val vm = AuthViewModel(
+            sessionStore = FakeSessionStore(null),
+            connectivityChecker = FakeConnectivity(true),
+            ioDispatcher = testDispatcher,
+            splashDurationMs = 0L,
+            authOperationDelayMs = 0L
+        )
+        vm.signIn("+919876543210", "")
+        assertEquals(AuthRoute.LOGIN, vm.uiState.value.currentRoute)
+        assertEquals("Please enter your password.", vm.uiState.value.networkError)
     }
 }
