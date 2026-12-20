@@ -350,7 +350,7 @@ private fun SadhanaCheckRow(
     }
 }
 
-@androidx.compose.material3.ExperimentalMaterial3Api::class
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun EventsScreen(
     ekadashiReminderIds: Set<String>,
@@ -535,4 +535,5 @@ fun EventsScreen(
             }
         }
     }
+}
 }

@@ -74,7 +74,7 @@ import com.vikas.brajdhambhakticentre.ui.auth.DevoteeProfile
 import com.vikas.brajdhambhakticentre.ui.auth.SpiritualJourneyStage
 import com.vikas.brajdhambhakticentre.ui.theme.BrajdhamBhaktiCentreTheme
 
-@androidx.compose.material3.ExperimentalMaterial3Api::class
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     devotee: DevoteeProfile,
