@@ -1,5 +1,7 @@
 const state = {
   token: localStorage.getItem("brajdham_admin_token") || "",
+  refreshToken: localStorage.getItem("brajdham_admin_refresh_token") || "",
+  recoveryToken: "",
   admin: null,
   permissions: {},
   section: "dashboard",
@@ -19,7 +21,7 @@ function showToast(msg) {
   el.textContent = msg;
   el.classList.remove("hidden");
   clearTimeout(el._timer);
-  el._timer = setTimeout(() => el.classList.add("hidden"), 3000);
+  el._timer = setTimeout(() => el.classList.add("hidden"), 3200);
 }
 
 function can(module, action) {
@@ -27,16 +29,55 @@ function can(module, action) {
   return list.includes(action);
 }
 
-async function api(path, options = {}) {
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+async function tryRefreshSession() {
+  if (!state.refreshToken) return false;
+  try {
+    const res = await fetch("/api/admin/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: state.refreshToken }),
+    });
+    if (!res.ok) return false;
+    const data = await res.json();
+    state.token = data.token;
+    state.refreshToken = data.refresh_token || state.refreshToken;
+    state.admin = data.admin;
+    state.permissions = data.permissions;
+    localStorage.setItem("brajdham_admin_token", state.token);
+    localStorage.setItem("brajdham_admin_refresh_token", state.refreshToken);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function api(path, options = {}, _retried = false) {
   const headers = { ...(options.headers || {}) };
   if (state.token) headers["Authorization"] = `Bearer ${state.token}`;
   if (options.body && !(options.body instanceof FormData)) {
     headers["Content-Type"] = "application/json";
   }
   const res = await fetch(path, { ...options, headers });
-  if (res.status === 401) {
+  if (res.status === 401 && !options._skipAuthRefresh && !_retried) {
+    const refreshed = await tryRefreshSession();
+    if (refreshed) {
+      return api(path, options, true);
+    }
     logoutLocal();
     throw new Error("Session expired. Please sign in again.");
+  }
+  if (res.status === 401) {
+    if (!options._skipAuthRefresh) logoutLocal();
+    const err = await res.json().catch(() => ({ detail: "Unauthorized" }));
+    throw new Error(err.detail || "Session expired. Please sign in again.");
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
@@ -51,6 +92,7 @@ function openModal(title, html) {
   $("#modal-title").textContent = title;
   $("#modal-body").innerHTML = html;
   $("#modal-backdrop").classList.remove("hidden");
+  wirePasswordToggles($("#modal-body"));
 }
 function closeModal() {
   $("#modal-backdrop").classList.add("hidden");
@@ -58,9 +100,55 @@ function closeModal() {
 
 function logoutLocal() {
   state.token = "";
+  state.refreshToken = "";
+  state.admin = null;
   localStorage.removeItem("brajdham_admin_token");
+  localStorage.removeItem("brajdham_admin_refresh_token");
+  $("#profile-dropdown")?.classList.add("hidden");
   $("#app-shell").classList.add("hidden");
   $("#login-view").classList.remove("hidden");
+}
+
+function showAuthPanel(panel) {
+  $("#login-form").classList.toggle("hidden", panel !== "login");
+  $("#forgot-form").classList.toggle("hidden", panel !== "forgot");
+  $("#reset-form").classList.toggle("hidden", panel !== "reset");
+}
+
+function wirePasswordToggles(root = document) {
+  root.querySelectorAll("[data-toggle-pass]").forEach((btn) => {
+    if (btn._wired) return;
+    btn._wired = true;
+    btn.addEventListener("click", () => {
+      const target = document.getElementById(btn.dataset.togglePass);
+      if (!target) return;
+      const isPass = target.type === "password";
+      target.type = isPass ? "text" : "password";
+      btn.textContent = isPass ? "Hide" : "Show";
+    });
+  });
+}
+
+function updateAdminHeader() {
+  if (!state.admin) return;
+  $("#admin-name-label").textContent = state.admin.full_name;
+  $("#admin-role-badge").textContent = state.admin.role;
+  const avatarEl = $("#admin-avatar");
+  if (state.admin.avatar_url) {
+    avatarEl.innerHTML = `<img src="${escapeHtml(state.admin.avatar_url)}" alt="${escapeHtml(state.admin.full_name)}" />`;
+  } else {
+    const initials = (state.admin.full_name || "A")
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((p) => p[0].toUpperCase())
+      .join("");
+    avatarEl.textContent = initials || "A";
+  }
+  const manageBtn = document.querySelector('[data-profile-action="manage-admins"]');
+  if (manageBtn) {
+    manageBtn.classList.toggle("hidden", !can("security", "view"));
+  }
 }
 
 // ---------- Boot & Auth ----------
@@ -78,40 +166,152 @@ async function init() {
   $("#mobile-menu-btn").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
   $("#modal-close-btn").addEventListener("click", closeModal);
   $("#modal-backdrop").addEventListener("click", (e) => { if (e.target.id === "modal-backdrop") closeModal(); });
+  wirePasswordToggles(document);
 
-  document.querySelectorAll(".chip[data-email]").forEach((btn) => {
+  // Profile Dropdown
+  $("#profile-menu-btn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const dd = $("#profile-dropdown");
+    const willOpen = dd.classList.contains("hidden");
+    dd.classList.toggle("hidden", !willOpen);
+    $("#profile-menu-btn").setAttribute("aria-expanded", String(willOpen));
+  });
+  document.addEventListener("click", () => {
+    $("#profile-dropdown")?.classList.add("hidden");
+    $("#profile-menu-btn")?.setAttribute("aria-expanded", "false");
+  });
+  document.querySelectorAll("[data-profile-action]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      $("#login-email").value = btn.dataset.email;
-      $("#login-password").value = btn.dataset.pass;
+      $("#profile-dropdown").classList.add("hidden");
+      const action = btn.dataset.profileAction;
+      if (action === "my-profile") openMyProfileModal();
+      else if (action === "edit-profile") openEditProfileModal();
+      else if (action === "change-password") openChangePasswordModal();
+      else if (action === "manage-admins") openManageAdminsModal();
+      else if (action === "logout") doLogout();
     });
   });
 
+  // Auth navigation
+  $("#show-forgot-btn").addEventListener("click", () => {
+    $("#forgot-error").classList.add("hidden");
+    $("#forgot-message").classList.add("hidden");
+    showAuthPanel("forgot");
+  });
+  $("#back-to-login-btn").addEventListener("click", () => showAuthPanel("login"));
+  $("#reset-back-login-btn").addEventListener("click", () => showAuthPanel("login"));
+
   $("#login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    $("#login-error").classList.add("hidden");
+    const errEl = $("#login-error");
+    const btn = $("#login-btn");
+    errEl.classList.add("hidden");
+    btn.disabled = true;
+    btn.textContent = "Signing in...";
     try {
       const data = await api("/api/admin/login", {
         method: "POST",
+        _skipAuthRefresh: true,
         body: JSON.stringify({
-          email: $("#login-email").value,
+          email: $("#login-email").value.trim(),
           password: $("#login-password").value,
         }),
       });
       state.token = data.token;
+      state.refreshToken = data.refresh_token || "";
       state.admin = data.admin;
       state.permissions = data.permissions;
       localStorage.setItem("brajdham_admin_token", data.token);
+      if (state.refreshToken) {
+        localStorage.setItem("brajdham_admin_refresh_token", state.refreshToken);
+      }
       enterApp();
     } catch (err) {
-      $("#login-error").textContent = err.message;
-      $("#login-error").classList.remove("hidden");
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Sign In to Admin Console";
     }
   });
 
-  $("#logout-btn").addEventListener("click", async () => {
-    await api("/api/admin/logout", { method: "POST" }).catch(() => {});
-    logoutLocal();
+  $("#forgot-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("#forgot-error");
+    const msgEl = $("#forgot-message");
+    const btn = $("#forgot-btn");
+    errEl.classList.add("hidden");
+    msgEl.classList.add("hidden");
+    btn.disabled = true;
+    btn.textContent = "Sending link...";
+    try {
+      const res = await api("/api/admin/forgot-password", {
+        method: "POST",
+        _skipAuthRefresh: true,
+        body: JSON.stringify({
+          email: $("#forgot-email").value.trim(),
+          redirect_to: window.location.origin + "/",
+        }),
+      });
+      msgEl.textContent = res.message;
+      msgEl.classList.remove("hidden");
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Send Password Link";
+    }
   });
+
+  $("#reset-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("#reset-error");
+    const okEl = $("#reset-success");
+    const btn = $("#reset-btn");
+    errEl.classList.add("hidden");
+    okEl.classList.add("hidden");
+    const p1 = $("#reset-password").value;
+    const p2 = $("#reset-password-confirm").value;
+    if (p1.length < 8) {
+      errEl.textContent = "Password must be at least 8 characters.";
+      errEl.classList.remove("hidden");
+      return;
+    }
+    if (p1 !== p2) {
+      errEl.textContent = "Passwords do not match.";
+      errEl.classList.remove("hidden");
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = "Saving password...";
+    try {
+      const res = await api("/api/admin/reset-password", {
+        method: "POST",
+        _skipAuthRefresh: true,
+        body: JSON.stringify({
+          access_token: state.recoveryToken,
+          new_password: p1,
+        }),
+      });
+      okEl.textContent = res.message;
+      okEl.classList.remove("hidden");
+      history.replaceState(null, "", window.location.pathname);
+      setTimeout(() => showAuthPanel("login"), 1600);
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Save New Password";
+    }
+  });
+
+  async function doLogout() {
+    await api("/api/admin/logout", { method: "POST", _skipAuthRefresh: true }).catch(() => {});
+    logoutLocal();
+  }
+  $("#logout-btn").addEventListener("click", doLogout);
 
   document.querySelectorAll(".nav-item[data-section]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -128,6 +328,16 @@ async function init() {
     renderSection();
   });
 
+  // Check if opened via Supabase email recovery / invitation link
+  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+  const hashToken = hashParams.get("access_token");
+  const hashType = hashParams.get("type");
+  if (hashToken && (hashType === "recovery" || hashType === "invite" || hashType === "magiclink")) {
+    state.recoveryToken = hashToken;
+    showAuthPanel("reset");
+    return;
+  }
+
   if (state.token) {
     try {
       const me = await api("/api/admin/me");
@@ -143,14 +353,13 @@ async function init() {
 function enterApp() {
   $("#login-view").classList.add("hidden");
   $("#app-shell").classList.remove("hidden");
-  $("#admin-name-label").textContent = state.admin.full_name;
-  $("#admin-role-badge").textContent = state.admin.role;
+  updateAdminHeader();
   renderSection();
 }
 
 async function renderSection() {
   const area = $("#content-area");
-  area.innerHTML = `<div class="card">Loading ${state.section}...</div>`;
+  area.innerHTML = `<div class="card loading-state"><span class="spinner"></span><span>Loading ${escapeHtml(state.section)}...</span></div>`;
   try {
     if (state.section === "dashboard") await renderDashboard();
     else if (state.section === "users") await renderUsers();
@@ -161,17 +370,228 @@ async function renderSection() {
     else if (state.section === "settings") await renderSettings();
     else if (state.section === "security") await renderSecurity();
   } catch (err) {
-    area.innerHTML = `<div class="error-banner">${err.message}</div>`;
+    area.innerHTML = `<div class="error-banner">${escapeHtml(err.message)}</div>`;
   }
 }
+
+// ---------- Profile & Admin Account Modals ----------
+function openMyProfileModal() {
+  const a = state.admin || {};
+  openModal("My Administrator Profile", `
+    <div class="stack">
+      <div class="row">
+        <span class="avatar-circle" style="width:52px;height:52px;font-size:1.1rem">${escapeHtml((a.full_name || "A").slice(0, 2).toUpperCase())}</span>
+        <div>
+          <strong style="font-size:1.05rem">${escapeHtml(a.full_name)}</strong>
+          <div style="color:var(--muted);font-size:0.86rem">${escapeHtml(a.email)}</div>
+        </div>
+      </div>
+      <div class="between" style="padding:10px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border)">
+        <span>Assigned Role</span>
+        <span class="badge saffron">${escapeHtml(a.role)}</span>
+      </div>
+      <div class="row">
+        <button class="btn btn-primary btn-sm" onclick="openEditProfileModal()">Edit Profile</button>
+        <button class="btn btn-outline btn-sm" onclick="openChangePasswordModal()">Change Password</button>
+      </div>
+    </div>
+  `);
+}
+window.openMyProfileModal = openMyProfileModal;
+
+function openEditProfileModal() {
+  const a = state.admin || {};
+  openModal("Edit Administrator Profile", `
+    <form id="edit-profile-form" class="stack">
+      <label><span>Full Name</span><input name="full_name" value="${escapeHtml(a.full_name)}" required /></label>
+      <label><span>Profile Picture URL (Optional)</span><input name="avatar_url" value="${escapeHtml(a.avatar_url || "")}" placeholder="https://..." /></label>
+      <button type="submit" class="btn btn-primary">Save Profile</button>
+    </form>
+  `);
+  $("#edit-profile-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const res = await api("/api/admin/profile", {
+      method: "PUT",
+      body: JSON.stringify({
+        full_name: fd.get("full_name"),
+        avatar_url: fd.get("avatar_url"),
+      }),
+    });
+    state.admin = res.admin;
+    updateAdminHeader();
+    closeModal();
+    showToast("Profile updated");
+    if (state.section === "dashboard") renderDashboard();
+  });
+}
+window.openEditProfileModal = openEditProfileModal;
+
+function openChangePasswordModal() {
+  openModal("Change Password", `
+    <form id="change-pass-form" class="stack">
+      <label>
+        <span>Current Password</span>
+        <div class="input-with-action">
+          <input type="password" id="cp-old" name="old_password" required />
+          <button type="button" class="input-action-btn" data-toggle-pass="cp-old">Show</button>
+        </div>
+      </label>
+      <label>
+        <span>New Password</span>
+        <div class="input-with-action">
+          <input type="password" id="cp-new" name="new_password" minlength="8" placeholder="Minimum 8 characters" required />
+          <button type="button" class="input-action-btn" data-toggle-pass="cp-new">Show</button>
+        </div>
+      </label>
+      <label>
+        <span>Confirm New Password</span>
+        <div class="input-with-action">
+          <input type="password" id="cp-confirm" name="confirm_password" minlength="8" required />
+          <button type="button" class="input-action-btn" data-toggle-pass="cp-confirm">Show</button>
+        </div>
+      </label>
+      <div id="cp-error" class="error-banner hidden"></div>
+      <button type="submit" class="btn btn-primary">Update Password</button>
+    </form>
+  `);
+  $("#change-pass-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("#cp-error");
+    errEl.classList.add("hidden");
+    const fd = new FormData(e.target);
+    try {
+      await api("/api/admin/change-password", {
+        method: "POST",
+        body: JSON.stringify(Object.fromEntries(fd.entries())),
+      });
+      closeModal();
+      showToast("Password changed successfully");
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  });
+}
+window.openChangePasswordModal = openChangePasswordModal;
+
+async function openManageAdminsModal() {
+  openModal("Manage Administrator Accounts", `<div class="loading-state"><span class="spinner"></span><span>Loading administrators...</span></div>`);
+  try {
+    const [admins, rolesData] = await Promise.all([
+      api("/api/admin/admins"),
+      api("/api/admin/roles"),
+    ]);
+    const roles = rolesData.roles || [];
+    const canCreate = can("security", "create");
+    const canEdit = can("security", "edit");
+    const canDelete = can("security", "delete");
+    $("#modal-body").innerHTML = `
+      <div class="stack">
+        ${canCreate ? `
+          <form id="create-admin-form" class="card stack" style="padding:14px">
+            <strong>Add Administrator (Password Setup Link Sent via Email)</strong>
+            <div class="grid-2">
+              <label><span>Full Name</span><input name="full_name" required placeholder="Devotee Name" /></label>
+              <label><span>Email Address</span><input type="email" name="email" required placeholder="admin@example.com" /></label>
+            </div>
+            <div class="row">
+              <label style="flex:1"><span>Role</span>
+                <select name="role">${roles.map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join("")}</select>
+              </label>
+              <button type="submit" class="btn btn-primary btn-sm" style="margin-top:20px">Invite Admin</button>
+            </div>
+          </form>
+        ` : ""}
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Name &amp; Email</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>
+              ${admins.map((a) => `
+                <tr>
+                  <td><strong>${escapeHtml(a.full_name)}</strong><br><small style="color:var(--muted)">${escapeHtml(a.email)}</small></td>
+                  <td>
+                    ${canEdit && String(a.id) !== String(state.admin.id) ? `
+                      <select onchange="updateAdminAccount('${escapeHtml(a.id)}', { role: this.value })">
+                        ${roles.map((r) => `<option ${r === a.role ? "selected" : ""}>${escapeHtml(r)}</option>`).join("")}
+                      </select>
+                    ` : `<span class="badge saffron">${escapeHtml(a.role)}</span>`}
+                  </td>
+                  <td><span class="badge ${a.is_active ? "success" : "danger"}">${a.is_active ? "Active" : "Suspended"}</span></td>
+                  <td class="row">
+                    ${canEdit && String(a.id) !== String(state.admin.id) ? `
+                      <button class="btn btn-outline btn-sm" onclick="updateAdminAccount('${escapeHtml(a.id)}', { is_active: ${!a.is_active} })">${a.is_active ? "Suspend" : "Activate"}</button>
+                    ` : ""}
+                    ${canDelete && String(a.id) !== String(state.admin.id) ? `
+                      <button class="btn btn-danger btn-sm" onclick="deleteAdminAccount('${escapeHtml(a.id)}')">Delete</button>
+                    ` : ""}
+                  </td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+    const form = $("#create-admin-form");
+    if (form) {
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        try {
+          await api("/api/admin/admins", {
+            method: "POST",
+            body: JSON.stringify({
+              ...Object.fromEntries(fd.entries()),
+              redirect_to: window.location.origin + "/",
+            }),
+          });
+          showToast("Admin created & password setup link sent");
+          openManageAdminsModal();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+    }
+  } catch (err) {
+    $("#modal-body").innerHTML = `<div class="error-banner">${escapeHtml(err.message)}</div>`;
+  }
+}
+window.openManageAdminsModal = openManageAdminsModal;
+
+window.updateAdminAccount = async (id, payload) => {
+  try {
+    await api(`/api/admin/admins/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+    showToast("Administrator updated");
+    openManageAdminsModal();
+  } catch (err) {
+    showToast(err.message);
+  }
+};
+
+window.deleteAdminAccount = async (id) => {
+  if (!confirm("Delete this administrator account?")) return;
+  try {
+    await api(`/api/admin/admins/${id}`, { method: "DELETE" });
+    showToast("Administrator deleted");
+    openManageAdminsModal();
+  } catch (err) {
+    showToast(err.message);
+  }
+};
 
 // ---------- 1. Dashboard ----------
 async function renderDashboard() {
   const data = await api("/api/admin/dashboard");
   const k = data.kpis;
+  const growth = data.user_growth || [];
+  const maxGrowth = Math.max(1, ...growth.map((g) => g.count || 0));
   $("#content-area").innerHTML = `
-    <div class="between">
-      <div><h2>Admin Dashboard</h2><small style="color:var(--muted)">Real-time Brajdham Bhakti Centre Overview</small></div>
+    <div class="welcome-banner">
+      <div>
+        <h2>Welcome, ${escapeHtml(state.admin?.full_name || "Administrator")}</h2>
+        <p>Hare Krishna! Real-time Brajdham Bhakti Centre overview (${escapeHtml(state.admin?.role || "")})</p>
+      </div>
       <div class="row">
         <button class="btn btn-primary btn-sm" onclick="switchSection('users')">+ Manage Devotees</button>
         <button class="btn btn-secondary btn-sm" onclick="switchSection('courses')">+ Add Course</button>
@@ -181,26 +601,40 @@ async function renderDashboard() {
     <div class="kpi-grid">
       <div class="card kpi-card"><small>Total Registered Users</small><div class="kpi-val">${k.total_users}</div></div>
       <div class="card kpi-card"><small>Active / Inactive Users</small><div class="kpi-val">${k.active_users} / ${k.inactive_users}</div></div>
-      <div class="card kpi-card"><small>Total Courses & Lessons</small><div class="kpi-val">${k.total_courses} / ${k.total_lessons}</div></div>
+      <div class="card kpi-card"><small>New Registrations (7d)</small><div class="kpi-val">${k.new_registrations_7d}</div></div>
+      <div class="card kpi-card"><small>Courses &amp; Lessons</small><div class="kpi-val">${k.total_courses} / ${k.total_lessons}</div></div>
       <div class="card kpi-card"><small>Enrolments / Completions</small><div class="kpi-val">${k.course_enrolments} / ${k.course_completions}</div></div>
+      <div class="card kpi-card"><small>Spiritual Books</small><div class="kpi-val">${k.total_books ?? 0}</div></div>
       <div class="card kpi-card"><small>Published Upcoming Events</small><div class="kpi-val">${k.upcoming_events}</div></div>
     </div>
     <div class="grid-2">
       <div class="card">
-        <h3>Spiritual Journey Distribution</h3>
-        ${data.journey_breakdown.map(j => `
-          <div class="between" style="padding:8px 0;border-bottom:1px solid var(--border)">
-            <span>${j.spiritual_journey || "Unspecified"}</span>
+        <h3>User Growth (Last 7 Days)</h3>
+        ${growth.length === 0 ? "<p>No growth data yet.</p>" : `
+          <div class="growth-bars">
+            ${growth.map((g) => `
+              <div class="growth-col" title="${escapeHtml(g.date)}: ${g.count}">
+                <small>${g.count}</small>
+                <div class="growth-bar" style="height:${Math.max(8, Math.round((g.count / maxGrowth) * 86))}px"></div>
+                <small>${escapeHtml(g.date.slice(5))}</small>
+              </div>
+            `).join("")}
+          </div>
+        `}
+        <h4 style="margin:18px 0 8px">Spiritual Journey Distribution</h4>
+        ${data.journey_breakdown.map((j) => `
+          <div class="between" style="padding:7px 0;border-bottom:1px solid var(--border)">
+            <span>${escapeHtml(j.spiritual_journey || "Unspecified")}</span>
             <span class="badge saffron">${j.count}</span>
           </div>
         `).join("")}
       </div>
       <div class="card">
         <h3>Recent Administrative Activities</h3>
-        ${data.recent_activities.length === 0 ? "<p>No recent activity.</p>" : data.recent_activities.map(a => `
+        ${data.recent_activities.length === 0 ? "<p>No recent activity.</p>" : data.recent_activities.map((a) => `
           <div style="padding:8px 0;border-bottom:1px solid var(--border);font-size:0.85rem">
-            <strong>${a.action}</strong> ${a.entity_type} — ${a.details}
-            <div style="color:var(--muted);font-size:0.75rem">${a.admin_email} • ${a.created_at}</div>
+            <strong>${escapeHtml(a.action)}</strong> ${escapeHtml(a.entity_type)} — ${escapeHtml(a.details)}
+            <div style="color:var(--muted);font-size:0.75rem">${escapeHtml(a.admin_email)} • ${escapeHtml(a.created_at)}</div>
           </div>
         `).join("")}
       </div>

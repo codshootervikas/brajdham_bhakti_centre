@@ -5,6 +5,7 @@ import secrets
 from fastapi import Depends, Header, HTTPException, status
 
 from .database import get_db, hash_password, utc_now_iso
+from .supabase_client import get_supabase_admin, is_supabase_configured
 
 ALL_ROLES = [
     "Super Admin",
@@ -63,7 +64,13 @@ ROLE_PERMISSIONS: dict[str, dict[str, set[str]]] = {
 }
 
 
+def permissions_for_role(role: str) -> dict[str, list[str]]:
+    return {mod: sorted(list(acts)) for mod, acts in ROLE_PERMISSIONS.get(role, {}).items()}
+
+
 def verify_password(password: str, stored_hash: str, salt: str) -> bool:
+    if not stored_hash or not salt:
+        return False
     computed, _ = hash_password(password, salt)
     return hmac.compare_digest(computed, stored_hash)
 
@@ -87,8 +94,6 @@ def log_audit(
     details: str,
 ) -> None:
     try:
-        from .supabase_client import get_supabase_admin, is_supabase_configured
-
         if is_supabase_configured():
             sb = get_supabase_admin()
             if sb is not None:
@@ -116,6 +121,49 @@ def log_audit(
         )
 
 
+def _lookup_supabase_admin(user_id: str, email: str) -> dict | None:
+    sb = get_supabase_admin()
+    if sb is None:
+        return None
+    rows = (
+        sb.table("admin_users")
+        .select("*")
+        .eq("auth_user_id", user_id)
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    if not rows and email:
+        rows = (
+            sb.table("admin_users")
+            .select("*")
+            .ilike("email", email.strip())
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        if rows and not rows[0].get("auth_user_id") and user_id:
+            try:
+                sb.table("admin_users").update({"auth_user_id": user_id}).eq("id", rows[0]["id"]).execute()
+                rows[0]["auth_user_id"] = user_id
+            except Exception:
+                pass
+    if not rows:
+        return None
+    row = rows[0]
+    return {
+        "id": row["id"],
+        "auth_user_id": row.get("auth_user_id") or user_id,
+        "email": row["email"],
+        "full_name": row["full_name"],
+        "role": row["role_name"],
+        "avatar_url": row.get("avatar_url") or "",
+        "is_active": bool(row.get("is_active", True)),
+    }
+
+
 def get_current_admin(authorization: str | None = Header(default=None)) -> dict:
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(
@@ -123,6 +171,29 @@ def get_current_admin(authorization: str | None = Header(default=None)) -> dict:
             detail="Missing or invalid Authorization header",
         )
     token = authorization.removeprefix("Bearer ").strip()
+
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is None:
+            raise HTTPException(status_code=503, detail="Supabase service unavailable")
+        try:
+            user_resp = sb.auth.get_user(token)
+            sb_user = user_resp.user if user_resp else None
+        except Exception:
+            sb_user = None
+        if sb_user is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session expired. Please sign in again.",
+            )
+        admin = _lookup_supabase_admin(sb_user.id, sb_user.email or "")
+        if admin is None or not admin["is_active"]:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Admin access revoked or account inactive.",
+            )
+        return admin
+
     with get_db() as conn:
         row = conn.execute(
             """
@@ -138,7 +209,10 @@ def get_current_admin(authorization: str | None = Header(default=None)) -> dict:
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Session expired or admin account inactive",
         )
-    return dict(row)
+    res = dict(row)
+    res.setdefault("avatar_url", "")
+    res.setdefault("auth_user_id", str(res["id"]))
+    return res
 
 
 def has_permission(role: str, module: str, action: str) -> bool:

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import qrcode
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -15,9 +15,12 @@ from pydantic import BaseModel
 from .auth import (
     ALL_ROLES,
     ROLE_PERMISSIONS,
+    _lookup_supabase_admin,
     create_admin_session,
     get_current_admin,
+    hash_password,
     log_audit,
+    permissions_for_role,
     require_permission,
     verify_password,
 )
@@ -56,6 +59,44 @@ def on_startup() -> None:
 class LoginRequest(BaseModel):
     email: str
     password: str
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str
+    redirect_to: str = ""
+
+
+class ResetPasswordRequest(BaseModel):
+    access_token: str
+    new_password: str
+
+
+class AdminProfileUpdateRequest(BaseModel):
+    full_name: str
+    avatar_url: str = ""
+
+
+class ChangePasswordRequest(BaseModel):
+    old_password: str
+    new_password: str
+    confirm_password: str
+
+
+class CreateAdminAccountRequest(BaseModel):
+    email: str
+    full_name: str
+    role: str
+    redirect_to: str = ""
+
+
+class UpdateAdminAccountRequest(BaseModel):
+    full_name: str | None = None
+    role: str | None = None
+    is_active: bool | None = None
 
 
 class DevoteeUserPayload(BaseModel):
@@ -159,31 +200,210 @@ class SettingsUpdatePayload(BaseModel):
 
 # ---------- Admin Auth & RBAC ----------
 
+def _ensure_supabase_auth_admin(sb: Any, email: str, full_name: str) -> str | None:
+    """Ensures a Supabase Auth user exists for an authorized admin email and links auth_user_id."""
+    try:
+        created = sb.auth.admin.create_user(
+            {
+                "email": email,
+                "email_confirm": True,
+                "user_metadata": {"full_name": full_name},
+            }
+        )
+        uid = created.user.id if created and created.user else None
+        if uid:
+            sb.table("admin_users").update({"auth_user_id": uid}).ilike("email", email).execute()
+        return uid
+    except Exception:
+        # Likely already exists in auth.users; try to locate via list_users
+        try:
+            page = 1
+            while page <= 5:
+                users_resp = sb.auth.admin.list_users(page=page, per_page=100)
+                users_list = getattr(users_resp, "users", users_resp) or []
+                for u in users_list:
+                    if (getattr(u, "email", "") or "").strip().lower() == email.strip().lower():
+                        uid = getattr(u, "id", None)
+                        if uid:
+                            sb.table("admin_users").update({"auth_user_id": uid}).ilike("email", email).execute()
+                        return uid
+                if len(users_list) < 100:
+                    break
+                page += 1
+        except Exception:
+            pass
+    return None
+
+
 @app.post("/api/admin/login")
 def admin_login(payload: LoginRequest) -> dict[str, Any]:
+    email = payload.email.strip().lower()
+    if not email or not payload.password:
+        raise HTTPException(status_code=400, detail="Email and password are required")
+
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is None:
+            raise HTTPException(status_code=500, detail="Supabase client is not initialized")
+        try:
+            res = sb.auth.sign_in_with_password({"email": email, "password": payload.password})
+        except Exception as exc:
+            err_msg = str(exc)
+            if "Invalid login credentials" in err_msg or "invalid_credentials" in err_msg:
+                raise HTTPException(
+                    status_code=401,
+                    detail="Invalid email or password. If you are setting up your account for the first time, use 'Forgot / Set Password'.",
+                )
+            raise HTTPException(status_code=401, detail=f"Authentication failed: {err_msg}")
+
+        if not res or not res.user or not res.session:
+            raise HTTPException(status_code=401, detail="Invalid email or password")
+
+        admin = _lookup_supabase_admin(res.user.id, res.user.email or email)
+        if not admin:
+            raise HTTPException(status_code=403, detail="This account is not authorized to access the Admin Panel")
+        if not admin.get("is_active", True):
+            raise HTTPException(status_code=403, detail="Your administrator account is currently suspended")
+
+        log_audit(admin["email"], admin["role"], "LOGIN", "admin_session", str(admin["id"]), "Admin logged in via Supabase Auth")
+        return {
+            "token": res.session.access_token,
+            "refresh_token": res.session.refresh_token,
+            "expires_in": getattr(res.session, "expires_in", 3600),
+            "admin": admin,
+            "permissions": permissions_for_role(admin["role"]),
+        }
+
     with get_db() as conn:
         row = conn.execute(
             "SELECT * FROM admin_users WHERE lower(email) = lower(?)",
-            (payload.email.strip(),),
+            (email,),
         ).fetchone()
     if row is None or not row["is_active"]:
         raise HTTPException(status_code=401, detail="Invalid email or inactive admin account")
-    if not verify_password(payload.password, row["password_hash"], row["salt"]):
+    if not row["password_hash"] or not verify_password(payload.password, row["password_hash"], row["salt"]):
         raise HTTPException(status_code=401, detail="Invalid password")
 
     token = create_admin_session(row["id"])
     log_audit(row["email"], row["role"], "LOGIN", "admin_session", str(row["id"]), "Admin logged in")
-    perms = {mod: sorted(list(acts)) for mod, acts in ROLE_PERMISSIONS.get(row["role"], {}).items()}
     return {
         "token": token,
+        "refresh_token": "",
+        "expires_in": 86400,
         "admin": {
             "id": row["id"],
             "email": row["email"],
             "full_name": row["full_name"],
             "role": row["role"],
+            "avatar_url": "",
         },
-        "permissions": perms,
+        "permissions": permissions_for_role(row["role"]),
     }
+
+
+@app.post("/api/admin/refresh")
+def admin_refresh(payload: RefreshRequest) -> dict[str, Any]:
+    if not payload.refresh_token.strip():
+        raise HTTPException(status_code=400, detail="Refresh token is required")
+    if not is_supabase_configured():
+        raise HTTPException(status_code=401, detail="Session refresh requires Supabase Auth")
+    sb = get_supabase_admin()
+    if sb is None:
+        raise HTTPException(status_code=500, detail="Supabase client is not initialized")
+    try:
+        res = sb.auth.refresh_session(payload.refresh_token.strip())
+    except Exception:
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+    if not res or not res.user or not res.session:
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+    admin = _lookup_supabase_admin(res.user.id, res.user.email or "")
+    if not admin or not admin.get("is_active", True):
+        raise HTTPException(status_code=403, detail="Admin account is inactive or unauthorized")
+    return {
+        "token": res.session.access_token,
+        "refresh_token": res.session.refresh_token,
+        "expires_in": getattr(res.session, "expires_in", 3600),
+        "admin": admin,
+        "permissions": permissions_for_role(admin["role"]),
+    }
+
+
+@app.post("/api/admin/forgot-password")
+def admin_forgot_password(payload: ForgotPasswordRequest, request: Request) -> dict[str, str]:
+    email = payload.email.strip().lower()
+    if not email:
+        raise HTTPException(status_code=400, detail="Email address is required")
+    generic_msg = "If an active administrator account exists for this email, a password setup/reset link has been sent."
+
+    if not is_supabase_configured():
+        return {"status": "ok", "message": generic_msg}
+
+    sb = get_supabase_admin()
+    if sb is None:
+        raise HTTPException(status_code=500, detail="Supabase client is not initialized")
+
+    rows = (
+        sb.table("admin_users")
+        .select("id,email,full_name,role_name,is_active,auth_user_id")
+        .ilike("email", email)
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    if not rows or not rows[0].get("is_active", False):
+        return {"status": "ok", "message": generic_msg}
+
+    admin_row = rows[0]
+    if not admin_row.get("auth_user_id"):
+        _ensure_supabase_auth_admin(sb, admin_row["email"], admin_row.get("full_name") or "Administrator")
+
+    redirect_url = payload.redirect_to.strip()
+    if not redirect_url:
+        redirect_url = str(request.base_url).rstrip("/") + "/"
+
+    try:
+        sb.auth.reset_password_for_email(admin_row["email"], {"redirect_to": redirect_url})
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Could not send reset link: {exc}")
+
+    log_audit(admin_row["email"], admin_row.get("role_name", "Admin"), "PASSWORD_RESET_REQUEST", "admin_users", str(admin_row["id"]), "Password reset/setup link sent")
+    return {"status": "ok", "message": generic_msg}
+
+
+@app.post("/api/admin/reset-password")
+def admin_reset_password(payload: ResetPasswordRequest) -> dict[str, str]:
+    if len(payload.new_password) < 8:
+        raise HTTPException(status_code=400, detail="New password must be at least 8 characters long")
+    if not payload.access_token.strip():
+        raise HTTPException(status_code=400, detail="Invalid or expired recovery token")
+    if not is_supabase_configured():
+        raise HTTPException(status_code=400, detail="Password recovery requires Supabase Auth")
+
+    sb = get_supabase_admin()
+    if sb is None:
+        raise HTTPException(status_code=500, detail="Supabase client is not initialized")
+
+    try:
+        user_res = sb.auth.get_user(payload.access_token.strip())
+    except Exception:
+        raise HTTPException(status_code=401, detail="Recovery link is invalid or has expired. Please request a new one.")
+
+    user = getattr(user_res, "user", None)
+    if not user:
+        raise HTTPException(status_code=401, detail="Recovery link is invalid or has expired")
+
+    admin = _lookup_supabase_admin(user.id, user.email or "")
+    if not admin or not admin.get("is_active", True):
+        raise HTTPException(status_code=403, detail="This account is not an active administrator")
+
+    try:
+        sb.auth.admin.update_user_by_id(user.id, {"password": payload.new_password})
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to update password: {exc}")
+
+    log_audit(admin["email"], admin["role"], "PASSWORD_RESET_COMPLETE", "admin_users", str(admin["id"]), "Admin password updated via email recovery link")
+    return {"status": "password_updated", "message": "Password updated successfully. You can now sign in."}
 
 
 @app.post("/api/admin/logout")
@@ -194,8 +414,221 @@ def admin_logout(admin: dict = Depends(get_current_admin)) -> dict[str, str]:
 
 @app.get("/api/admin/me")
 def admin_me(admin: dict = Depends(get_current_admin)) -> dict[str, Any]:
-    perms = {mod: sorted(list(acts)) for mod, acts in ROLE_PERMISSIONS.get(admin["role"], {}).items()}
-    return {"admin": admin, "permissions": perms}
+    return {"admin": admin, "permissions": permissions_for_role(admin["role"])}
+
+
+@app.put("/api/admin/profile")
+def update_admin_profile(payload: AdminProfileUpdateRequest, admin: dict = Depends(get_current_admin)) -> dict[str, Any]:
+    full_name = payload.full_name.strip()
+    if len(full_name) < 2:
+        raise HTTPException(status_code=400, detail="Full name must be at least 2 characters")
+    avatar_url = payload.avatar_url.strip()
+
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            sb.table("admin_users").update(
+                {"full_name": full_name, "avatar_url": avatar_url}
+            ).eq("id", admin["id"]).execute()
+            if admin.get("auth_user_id"):
+                try:
+                    sb.auth.admin.update_user_by_id(
+                        admin["auth_user_id"],
+                        {"user_metadata": {"full_name": full_name, "avatar_url": avatar_url}},
+                    )
+                except Exception:
+                    pass
+    else:
+        with get_db() as conn:
+            conn.execute("UPDATE admin_users SET full_name = ? WHERE id = ?", (full_name, admin["id"]))
+
+    updated = {**admin, "full_name": full_name, "avatar_url": avatar_url}
+    log_audit(admin["email"], admin["role"], "PROFILE_UPDATE", "admin_users", str(admin["id"]), f"Updated profile name to {full_name}")
+    return {"admin": updated, "permissions": permissions_for_role(admin["role"])}
+
+
+@app.post("/api/admin/change-password")
+def admin_change_password(payload: ChangePasswordRequest, admin: dict = Depends(get_current_admin)) -> dict[str, str]:
+    if not payload.old_password:
+        raise HTTPException(status_code=400, detail="Please enter your current password")
+    if len(payload.new_password) < 8:
+        raise HTTPException(status_code=400, detail="New password must be at least 8 characters long")
+    if payload.new_password != payload.confirm_password:
+        raise HTTPException(status_code=400, detail="New password and confirmation do not match")
+    if payload.old_password == payload.new_password:
+        raise HTTPException(status_code=400, detail="New password must be different from the current password")
+
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is None:
+            raise HTTPException(status_code=500, detail="Supabase client is not initialized")
+        try:
+            sb.auth.sign_in_with_password({"email": admin["email"], "password": payload.old_password})
+        except Exception:
+            raise HTTPException(status_code=400, detail="Current password is incorrect")
+        uid = admin.get("auth_user_id")
+        if not uid:
+            raise HTTPException(status_code=400, detail="Auth user ID not linked")
+        try:
+            sb.auth.admin.update_user_by_id(uid, {"password": payload.new_password})
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Failed to update password: {exc}")
+    else:
+        with get_db() as conn:
+            row = conn.execute("SELECT * FROM admin_users WHERE id = ?", (admin["id"],)).fetchone()
+            if row is None or not verify_password(payload.old_password, row["password_hash"], row["salt"]):
+                raise HTTPException(status_code=400, detail="Current password is incorrect")
+            new_hash, new_salt = hash_password(payload.new_password)
+            conn.execute("UPDATE admin_users SET password_hash = ?, salt = ? WHERE id = ?", (new_hash, new_salt, admin["id"]))
+
+    log_audit(admin["email"], admin["role"], "PASSWORD_CHANGE", "admin_users", str(admin["id"]), "Admin changed password")
+    return {"status": "password_changed", "message": "Your password has been updated successfully."}
+
+
+@app.get("/api/admin/admins")
+def list_admin_accounts(_: dict = Depends(require_permission("security", "view"))) -> list[dict[str, Any]]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            rows = (
+                sb.table("admin_users")
+                .select("id,email,full_name,role_name,is_active,avatar_url,created_at")
+                .order("id", desc=False)
+                .execute()
+                .data
+                or []
+            )
+            return [{**r, "role": r.get("role_name", "Admin")} for r in rows]
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT id, email, full_name, role, is_active, created_at FROM admin_users ORDER BY id ASC"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/admin/admins")
+def create_admin_account(
+    payload: CreateAdminAccountRequest,
+    request: Request,
+    admin: dict = Depends(require_permission("security", "create")),
+) -> dict[str, Any]:
+    email = payload.email.strip().lower()
+    full_name = payload.full_name.strip()
+    role = payload.role.strip()
+    if not email or "@" not in email:
+        raise HTTPException(status_code=400, detail="Please enter a valid email address")
+    if len(full_name) < 2:
+        raise HTTPException(status_code=400, detail="Full name is required")
+    if role not in ALL_ROLES:
+        raise HTTPException(status_code=400, detail=f"Invalid role. Must be one of: {', '.join(ALL_ROLES)}")
+
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is None:
+            raise HTTPException(status_code=500, detail="Supabase client is not initialized")
+        existing = sb.table("admin_users").select("id").ilike("email", email).limit(1).execute().data or []
+        if existing:
+            raise HTTPException(status_code=409, detail="An administrator account with this email already exists")
+
+        uid = _ensure_supabase_auth_admin(sb, email, full_name)
+        inserted = (
+            sb.table("admin_users")
+            .insert(
+                {
+                    "email": email,
+                    "full_name": full_name,
+                    "role_name": role,
+                    "is_active": True,
+                    "auth_user_id": uid,
+                }
+            )
+            .execute()
+            .data
+            or []
+        )
+        redirect_url = payload.redirect_to.strip() or (str(request.base_url).rstrip("/") + "/")
+        try:
+            sb.auth.reset_password_for_email(email, {"redirect_to": redirect_url})
+        except Exception:
+            pass
+        log_audit(admin["email"], admin["role"], "CREATE_ADMIN", "admin_users", email, f"Created {role} account for {full_name}")
+        row = inserted[0] if inserted else {"email": email, "full_name": full_name, "role_name": role, "is_active": True}
+        return {**row, "role": row.get("role_name", role)}
+
+    with get_db() as conn:
+        existing = conn.execute("SELECT id FROM admin_users WHERE lower(email) = lower(?)", (email,)).fetchone()
+        if existing:
+            raise HTTPException(status_code=409, detail="An administrator account with this email already exists")
+        cur = conn.execute(
+            "INSERT INTO admin_users (email, full_name, password_hash, salt, role, is_active, created_at) VALUES (?, ?, '', '', ?, 1, ?)",
+            (email, full_name, role, utc_now_iso()),
+        )
+        row_id = cur.lastrowid
+    log_audit(admin["email"], admin["role"], "CREATE_ADMIN", "admin_users", str(row_id), f"Created {role} account for {full_name}")
+    return {"id": row_id, "email": email, "full_name": full_name, "role": role, "is_active": True}
+
+
+@app.patch("/api/admin/admins/{admin_id}")
+def update_admin_account(
+    admin_id: str,
+    payload: UpdateAdminAccountRequest,
+    admin: dict = Depends(require_permission("security", "edit")),
+) -> dict[str, Any]:
+    if str(admin["id"]) == str(admin_id) and payload.is_active is False:
+        raise HTTPException(status_code=400, detail="You cannot suspend your own active Super Admin account")
+    if payload.role is not None and payload.role not in ALL_ROLES:
+        raise HTTPException(status_code=400, detail="Invalid admin role")
+
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is None:
+            raise HTTPException(status_code=500, detail="Supabase client is not initialized")
+        updates: dict[str, Any] = {}
+        if payload.full_name is not None:
+            updates["full_name"] = payload.full_name.strip()
+        if payload.role is not None:
+            updates["role_name"] = payload.role
+        if payload.is_active is not None:
+            updates["is_active"] = payload.is_active
+        if not updates:
+            raise HTTPException(status_code=400, detail="No fields provided to update")
+        res = sb.table("admin_users").update(updates).eq("id", admin_id).execute().data or []
+        if not res:
+            raise HTTPException(status_code=404, detail="Admin account not found")
+        log_audit(admin["email"], admin["role"], "UPDATE_ADMIN", "admin_users", str(admin_id), f"Updated admin account: {updates}")
+        return {**res[0], "role": res[0].get("role_name", "")}
+
+    with get_db() as conn:
+        row = conn.execute("SELECT * FROM admin_users WHERE id = ?", (admin_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Admin account not found")
+        new_name = payload.full_name.strip() if payload.full_name is not None else row["full_name"]
+        new_role = payload.role if payload.role is not None else row["role"]
+        new_active = (1 if payload.is_active else 0) if payload.is_active is not None else row["is_active"]
+        conn.execute(
+            "UPDATE admin_users SET full_name = ?, role = ?, is_active = ? WHERE id = ?",
+            (new_name, new_role, new_active, admin_id),
+        )
+    log_audit(admin["email"], admin["role"], "UPDATE_ADMIN", "admin_users", str(admin_id), f"Updated admin account {new_role}")
+    return {"id": admin_id, "full_name": new_name, "role": new_role, "is_active": bool(new_active)}
+
+
+@app.delete("/api/admin/admins/{admin_id}")
+def delete_admin_account(
+    admin_id: str,
+    admin: dict = Depends(require_permission("security", "delete")),
+) -> dict[str, str]:
+    if str(admin["id"]) == str(admin_id):
+        raise HTTPException(status_code=400, detail="You cannot delete your own active account")
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            sb.table("admin_users").delete().eq("id", admin_id).execute()
+    else:
+        with get_db() as conn:
+            conn.execute("DELETE FROM admin_users WHERE id = ?", (admin_id,))
+    log_audit(admin["email"], admin["role"], "DELETE_ADMIN", "admin_users", str(admin_id), "Deleted admin account")
+    return {"status": "deleted"}
 
 
 @app.get("/api/admin/roles")
@@ -232,44 +665,83 @@ def get_audit_logs(_: dict = Depends(require_permission("security", "view"))) ->
 
 # ---------- Dashboard ----------
 
+def _safe_sb_select(sb: Any, table: str, cols: str = "*", **eq_filters: Any) -> list[dict[str, Any]]:
+    try:
+        q = sb.table(table).select(cols)
+        for k, v in eq_filters.items():
+            q = q.eq(k, v)
+        return q.execute().data or []
+    except Exception:
+        return []
+
+
 @app.get("/api/admin/dashboard")
 def get_dashboard(_: dict = Depends(require_permission("dashboard", "view"))) -> dict[str, Any]:
     if is_supabase_configured():
         sb = get_supabase_admin()
         if sb is not None:
-            users = sb.table("user_profiles").select("status,spiritual_journey").execute().data or []
-            courses = sb.table("courses").select("id").execute().data or []
-            lessons = sb.table("course_lessons").select("id").execute().data or []
-            enrols = sb.table("course_enrolments").select("status").execute().data or []
-            events = sb.table("events").select("id").eq("is_published", True).execute().data or []
-            logs = (
-                sb.table("admin_activity_logs")
-                .select("*")
-                .order("id", desc=True)
-                .limit(8)
-                .execute()
-                .data
-                or []
-            )
+            from datetime import datetime, timedelta, timezone
+
+            users = _safe_sb_select(sb, "user_profiles", "status,spiritual_journey,created_at")
+            courses = _safe_sb_select(sb, "courses", "id")
+            lessons = _safe_sb_select(sb, "course_lessons", "id")
+            enrols = _safe_sb_select(sb, "course_enrolments", "status")
+            events = _safe_sb_select(sb, "events", "id", is_published=True)
+            books = _safe_sb_select(sb, "spiritual_books", "id")
+            try:
+                logs = (
+                    sb.table("admin_activity_logs")
+                    .select("*")
+                    .order("id", desc=True)
+                    .limit(8)
+                    .execute()
+                    .data
+                    or []
+                )
+            except Exception:
+                logs = []
+
             total_users = len(users)
             active_users = sum(1 for u in users if u.get("status") == "active")
+            now = datetime.now(timezone.utc)
+            cutoff_7d = now - timedelta(days=7)
+            new_7d = 0
+            growth_map: dict[str, int] = {}
+            for i in range(6, -1, -1):
+                day_str = (now - timedelta(days=i)).strftime("%Y-%m-%d")
+                growth_map[day_str] = 0
+
             counts: dict[str, int] = {}
             for u in users:
                 j = u.get("spiritual_journey") or "New to spirituality"
                 counts[j] = counts.get(j, 0) + 1
+                created_raw = u.get("created_at") or ""
+                if created_raw:
+                    day_key = created_raw[:10]
+                    if day_key in growth_map:
+                        growth_map[day_key] += 1
+                    try:
+                        dt = datetime.fromisoformat(created_raw.replace("Z", "+00:00"))
+                        if dt >= cutoff_7d:
+                            new_7d += 1
+                    except Exception:
+                        pass
+
             return {
                 "kpis": {
                     "total_users": total_users,
                     "active_users": active_users,
                     "inactive_users": total_users - active_users,
-                    "new_registrations_7d": total_users,
+                    "new_registrations_7d": new_7d if new_7d > 0 or total_users == 0 else total_users,
                     "total_courses": len(courses),
                     "total_lessons": len(lessons),
                     "course_enrolments": len(enrols),
                     "course_completions": sum(1 for e in enrols if e.get("status") == "completed"),
+                    "total_books": len(books),
                     "upcoming_events": len(events),
                 },
                 "journey_breakdown": [{"spiritual_journey": k, "count": v} for k, v in counts.items()],
+                "user_growth": [{"date": k, "count": v} for k, v in growth_map.items()],
                 "recent_activities": [
                     {**r, "role": r.get("role_name", r.get("role", ""))}
                     for r in logs
@@ -300,9 +772,11 @@ def get_dashboard(_: dict = Depends(require_permission("dashboard", "view"))) ->
             "total_lessons": total_lessons,
             "course_enrolments": enrolments,
             "course_completions": completions,
+            "total_books": 0,
             "upcoming_events": upcoming_events,
         },
         "journey_breakdown": [dict(r) for r in journey_breakdown],
+        "user_growth": [],
         "recent_activities": [dict(r) for r in recent_logs],
     }
 

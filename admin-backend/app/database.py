@@ -190,22 +190,15 @@ def init_db() -> None:
 def seed_initial_data(conn: sqlite3.Connection) -> None:
     now = utc_now_iso()
 
-    # 1. Seed Admin Users
+    # 1. Seed Super Admin (no hardcoded password; authenticates via Supabase Auth)
     existing_admins = conn.execute("SELECT COUNT(*) FROM admin_users").fetchone()[0]
     if existing_admins == 0:
-        super_hash, super_salt = hash_password("HareKrishna@108")
-        mentor_hash, mentor_salt = hash_password("Mentor@108")
-        content_hash, content_salt = hash_password("Content@108")
-        conn.executemany(
+        conn.execute(
             """
             INSERT INTO admin_users (email, full_name, password_hash, salt, role, is_active, created_at)
             VALUES (?, ?, ?, ?, ?, 1, ?)
             """,
-            [
-                ("admin@brajdham.org", "Vrindavan Das (Super Admin)", super_hash, super_salt, "Super Admin", now),
-                ("content@brajdham.org", "Radhika Devi (Content Manager)", content_hash, content_salt, "Content Manager", now),
-                ("mentor@brajdham.org", "Govinda Prabhu (Spiritual Mentor)", mentor_hash, mentor_salt, "Spiritual Mentor", now),
-            ],
+            ("vs0371223@gmail.com", "Vikas Singh", "", "", "Super Admin", now),
         )
 
     # 2. Seed Devotee Users
