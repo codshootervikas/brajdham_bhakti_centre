@@ -86,6 +86,26 @@ def log_audit(
     entity_id: str,
     details: str,
 ) -> None:
+    try:
+        from .supabase_client import get_supabase_admin, is_supabase_configured
+
+        if is_supabase_configured():
+            sb = get_supabase_admin()
+            if sb is not None:
+                sb.table("admin_activity_logs").insert(
+                    {
+                        "admin_email": admin_email,
+                        "role_name": role,
+                        "action": action,
+                        "entity_type": entity_type,
+                        "entity_id": str(entity_id),
+                        "details": details,
+                    }
+                ).execute()
+                return
+    except Exception:
+        pass
+
     with get_db() as conn:
         conn.execute(
             """

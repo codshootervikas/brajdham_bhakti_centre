@@ -59,6 +59,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,11 +67,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.vikas.brajdhambhakticentre.data.ContentCacheManager
 import com.vikas.brajdhambhakticentre.data.RemoteSyncClient
+import com.vikas.brajdhambhakticentre.data.SupabaseRealtimeClient
 import com.vikas.brajdhambhakticentre.data.SyncedMobileContent
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -110,12 +122,55 @@ fun MainAppShell(
     var sevaDone by rememberSaveable { mutableStateOf(false) }
     var ekadashiReminders by rememberSaveable { mutableStateOf(setOf("ekadashi_1")) }
     var notifications by rememberSaveable { mutableStateOf(SpiritualContentRepository.initialNotifications) }
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+
     var showNotificationsDialog by rememberSaveable { mutableStateOf(false) }
     var isEditingProfile by rememberSaveable { mutableStateOf(false) }
-    var syncedContent by remember { mutableStateOf<SyncedMobileContent?>(null) }
+    var isRefreshing by remember { mutableStateOf(false) }
+    var syncedContent by remember {
+        mutableStateOf(ContentCacheManager(context).load())
+    }
+
+    fun refreshContent() {
+        if (isRefreshing) return
+        scope.launch {
+            isRefreshing = true
+            val fresh = RemoteSyncClient.fetchMobileSync(context)
+            if (fresh != null) {
+                syncedContent = fresh
+            }
+            isRefreshing = false
+        }
+    }
 
     LaunchedEffect(Unit) {
-        syncedContent = RemoteSyncClient.fetchMobileSync()
+        refreshContent()
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val realtimeClient = SupabaseRealtimeClient(scope) {
+            refreshContent()
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    refreshContent()
+                    realtimeClient.connect()
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    realtimeClient.disconnect()
+                }
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            realtimeClient.disconnect()
+        }
     }
 
     val sadhanaState = SadhanaState(
@@ -128,8 +183,6 @@ fun MainAppShell(
         sevaOfferedDone = sevaDone
     )
 
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
     val unreadCount = notifications.count { it.isUnread }
 
     BackHandler(enabled = isEditingProfile || selectedFeature != null || drawerState.isOpen || currentTab != MainTab.HOME) {
@@ -201,7 +254,8 @@ fun MainAppShell(
                         if (id in updated) "Ekadashi reminder enabled" else "Reminder removed"
                     )
                 },
-                onShowMessage = onShowSnackbar
+                onShowMessage = onShowSnackbar,
+                syncedContent = syncedContent
             )
         }
         return
@@ -350,36 +404,45 @@ fun MainAppShell(
                 )
             },
             bottomBar = {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 4.dp
-                ) {
-                    MainTab.entries.forEach { tab ->
-                        val isSelected = currentTab == tab
-                        NavigationBarItem(
-                            selected = isSelected,
-                            onClick = { currentTab = tab },
-                            icon = {
-                                Icon(
-                                    imageVector = tabIcon(tab, isSelected),
-                                    contentDescription = tab.label
+                Column {
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                    )
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 0.dp
+                    ) {
+                        MainTab.entries.forEach { tab ->
+                            val isSelected = currentTab == tab
+                            NavigationBarItem(
+                                selected = isSelected,
+                                onClick = { currentTab = tab },
+                                icon = {
+                                    Icon(
+                                        imageVector = tabIcon(tab, isSelected),
+                                        contentDescription = tab.label,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = tab.label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                        ),
+                                        maxLines = 1
+                                    )
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    indicatorColor = Color.Transparent
                                 )
-                            },
-                            label = {
-                                Text(
-                                    text = tab.label,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                                    ),
-                                    maxLines = 1
-                                )
-                            },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.primary,
-                                selectedTextColor = MaterialTheme.colorScheme.primary,
-                                indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
                             )
-                        )
+                        }
                     }
                 }
             }
@@ -414,7 +477,9 @@ fun MainAppShell(
                                     )
                                 },
                                 onAnnouncementClick = { currentTab = MainTab.EVENTS },
-                                syncedContent = syncedContent
+                                syncedContent = syncedContent,
+                                isRefreshing = isRefreshing,
+                                onRefresh = { refreshContent() }
                             )
                         }
 
@@ -450,7 +515,10 @@ fun MainAppShell(
                                     onShowSnackbar(
                                         if (id in updated) "Ekadashi reminder enabled" else "Reminder removed"
                                     )
-                                }
+                                },
+                                syncedContent = syncedContent,
+                                isRefreshing = isRefreshing,
+                                onRefresh = { refreshContent() }
                             )
                         }
 
@@ -473,12 +541,77 @@ fun MainAppShell(
     }
 }
 
-private fun tabIcon(tab: MainTab, selected: Boolean) = when (tab) {
-    MainTab.HOME -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
-    MainTab.EXPLORE -> if (selected) Icons.Filled.Search else Icons.Outlined.Search
-    MainTab.SADHANA -> if (selected) Icons.Filled.Star else Icons.Outlined.Star
-    MainTab.EVENTS -> if (selected) Icons.Filled.DateRange else Icons.Outlined.DateRange
-    MainTab.PROFILE -> if (selected) Icons.Filled.Person else Icons.Outlined.Person
+private fun tabIcon(tab: MainTab, selected: Boolean): ImageVector = when (tab) {
+    MainTab.HOME -> Icons.Outlined.Home
+    MainTab.EXPLORE -> CompassIcon
+    MainTab.SADHANA -> SadhanaFlowerIcon
+    MainTab.EVENTS -> Icons.Outlined.DateRange
+    MainTab.PROFILE -> Icons.Outlined.Person
+}
+
+private val CompassIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Compass",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.8f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(12f, 2f)
+            arcTo(10f, 10f, 0f, true, true, 11.99f, 2f)
+            close()
+            moveTo(15.5f, 8.5f)
+            lineTo(13.4f, 13.4f)
+            lineTo(8.5f, 15.5f)
+            lineTo(10.6f, 10.6f)
+            close()
+        }
+    }.build()
+}
+
+private val SadhanaFlowerIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "SadhanaFlower",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.8f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            // Center circle
+            moveTo(12f, 7.5f)
+            arcTo(2f, 2f, 0f, true, true, 11.99f, 7.5f)
+            // Top petals
+            moveTo(10f, 5.5f)
+            arcTo(2f, 2f, 0f, true, true, 12f, 3.5f)
+            arcTo(2f, 2f, 0f, true, true, 14f, 5.5f)
+            // Left & right petals
+            moveTo(8.5f, 9f)
+            arcTo(2f, 2f, 0f, true, true, 10f, 11f)
+            moveTo(15.5f, 9f)
+            arcTo(2f, 2f, 0f, true, false, 14f, 11f)
+            // Stem & leaves
+            moveTo(12f, 11.5f)
+            lineTo(12f, 21f)
+            moveTo(12f, 18f)
+            quadTo(8f, 18f, 7.5f, 14.5f)
+            quadTo(11f, 14.5f, 12f, 18f)
+            moveTo(12f, 18f)
+            quadTo(16f, 18f, 16.5f, 14.5f)
+            quadTo(13f, 14.5f, 12f, 18f)
+        }
+    }.build()
 }
 
 private fun parseTargetRounds(dailyJapaRounds: String): Int {

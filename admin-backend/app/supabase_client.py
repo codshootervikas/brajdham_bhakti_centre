@@ -61,29 +61,57 @@ def fetch_supabase_mobile_sync() -> dict[str, Any] | None:
         .data
         or []
     )
-    votd_list = (
+    scriptures = (
         client.table("scripture_verses")
-        .select("reference,sanskrit,transliteration,translation,purport,language")
-        .eq("is_verse_of_the_day", True)
-        .limit(1)
+        .select("id,scripture_type,reference,sanskrit,transliteration,translation,purport,language,is_verse_of_the_day")
+        .order("is_verse_of_the_day", desc=True)
+        .order("id", desc=True)
         .execute()
         .data
         or []
     )
+    votd = next((s for s in scriptures if s.get("is_verse_of_the_day")), scriptures[0] if scriptures else None)
+
     courses = (
         client.table("courses")
-        .select("id,title,level,access_type,description,thumbnail_url")
+        .select("id,title,level,access_type,description,thumbnail_url,category_id")
         .eq("status", "Published")
         .order("id", desc=True)
         .execute()
         .data
         or []
     )
+    if courses:
+        course_ids = [c["id"] for c in courses]
+        lessons = (
+            client.table("course_lessons")
+            .select("id,course_id,title,description,media_type,media_url,study_material_url,duration_minutes,position")
+            .in_("course_id", course_ids)
+            .order("position")
+            .execute()
+            .data
+            or []
+        )
+        lessons_by_course: dict[int, list[dict[str, Any]]] = {}
+        for lesson in lessons:
+            lessons_by_course.setdefault(lesson["course_id"], []).append(lesson)
+        for c in courses:
+            c["lessons"] = lessons_by_course.get(c["id"], [])
+
     events = (
         client.table("events")
-        .select("id,title,event_type,event_date,event_time,location,description,registration_enabled")
+        .select("id,title,event_type,event_date,event_time,location,description,poster_url,registration_enabled")
         .eq("is_published", True)
         .order("event_date")
+        .execute()
+        .data
+        or []
+    )
+    announcements = (
+        client.table("announcements")
+        .select("id,title,schedule,location,description,tag")
+        .eq("is_published", True)
+        .order("id", desc=True)
         .execute()
         .data
         or []
@@ -94,9 +122,11 @@ def fetch_supabase_mobile_sync() -> dict[str, Any] | None:
         "app_settings": settings,
         "home_sections": sections,
         "banners": banners,
-        "verse_of_the_day": votd_list[0] if votd_list else None,
+        "verse_of_the_day": votd,
+        "scriptures": scriptures,
         "courses": courses,
         "events": events,
+        "announcements": announcements,
     }
 
 

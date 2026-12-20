@@ -49,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,6 +74,7 @@ import com.vikas.brajdhambhakticentre.ui.auth.DevoteeProfile
 import com.vikas.brajdhambhakticentre.ui.auth.SpiritualJourneyStage
 import com.vikas.brajdhambhakticentre.ui.theme.BrajdhamBhaktiCentreTheme
 
+@androidx.compose.material3.ExperimentalMaterial3Api::class
 @Composable
 fun HomeScreen(
     devotee: DevoteeProfile,
@@ -84,144 +86,198 @@ fun HomeScreen(
     onToggleEkadashiReminder: (String) -> Unit,
     onAnnouncementClick: (AnnouncementItem) -> Unit,
     modifier: Modifier = Modifier,
-    syncedContent: SyncedMobileContent? = null
+    syncedContent: SyncedMobileContent? = null,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {}
 ) {
     val devoteeName = devotee.spiritualName.ifBlank {
         devotee.fullName.ifBlank { "Devotee" }
     }
-    val darshanSlides = syncedContent?.darshanSlides?.takeIf { it.isNotEmpty() }
-        ?: SpiritualContentRepository.darshanSlides
+    val darshanSlides = if (syncedContent != null && syncedContent.darshanSlides.isNotEmpty()) {
+        syncedContent.darshanSlides
+    } else if (syncedContent != null) {
+        emptyList()
+    } else {
+        SpiritualContentRepository.darshanSlides
+    }
     val verseOfTheDay = syncedContent?.verseOfTheDay ?: SpiritualContentRepository.verseOfTheDay
-    val festivals = syncedContent?.festivals?.takeIf { it.isNotEmpty() }
-        ?: SpiritualContentRepository.upcomingFestivals
-    val announcements = syncedContent?.announcements?.takeIf { it.isNotEmpty() }
-        ?: SpiritualContentRepository.announcements
+    val festivals = if (syncedContent != null) {
+        syncedContent.festivals
+    } else {
+        SpiritualContentRepository.upcomingFestivals
+    }
+    val announcements = if (syncedContent != null) {
+        syncedContent.announcements
+    } else {
+        SpiritualContentRepository.announcements
+    }
+    val orderedKeys = syncedContent?.homeSections
+        ?.filter { it.isVisible }
+        ?.sortedBy { it.position }
+        ?.map { it.sectionKey }
+        ?.takeIf { it.isNotEmpty() }
+        ?: listOf(
+            "darshan_carousel",
+            "verse_of_the_day",
+            "quick_features",
+            "sadhana_tracker",
+            "festivals_ekadashi",
+            "announcements"
+        )
 
-    Box(
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentAlignment = Alignment.TopCenter
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 680.dp),
-            contentPadding = PaddingValues(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
         ) {
-            // 1. Personalized Welcome Header
-            item {
-                WelcomeHeaderCard(
-                    devoteeName = devoteeName,
-                    journeyLabel = devotee.spiritualJourney?.label ?: "Krishna Consciousness",
-                    city = devotee.city
-                )
-            }
-
-            // 2. Daily Darshan Image Carousel
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader(
-                        title = "Daily Darshan",
-                        actionText = "Live Altar",
-                        onActionClick = { onFeatureClick(SpiritualFeatureId.LIVE_DARSHAN) }
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 680.dp),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
+            ) {
+                // 1. Personalized Welcome Header
+                item {
+                    WelcomeHeaderCard(
+                        devoteeName = devoteeName,
+                        journeyLabel = devotee.spiritualJourney?.label ?: "Krishna Consciousness",
+                        city = devotee.city
                     )
-                    DailyDarshanCarousel(
-                        slides = darshanSlides,
-                        onSlideClick = { onFeatureClick(SpiritualFeatureId.LIVE_DARSHAN) }
-                    )
-                }
-            }
-
-            // 3. Bhagavad Gita Verse of the Day
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader(
-                        title = "Verse of the Day",
-                        actionText = "Bhagavad Gita",
-                        onActionClick = { onFeatureClick(SpiritualFeatureId.BHAGAVAD_GITA) }
-                    )
-                    VerseOfTheDayCard(
-                        verse = verseOfTheDay,
-                        onReadMoreClick = { onFeatureClick(SpiritualFeatureId.BHAGAVAD_GITA) }
-                    )
-                }
-            }
-
-            // 4. Quick-Access Spiritual Features (9 features in 3x3 grid)
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SectionHeader(
-                        title = "Spiritual Features",
-                        actionText = "Explore All",
-                        onActionClick = { onOpenTab(MainTab.EXPLORE) }
-                    )
-                    QuickAccessFeaturesGrid(
-                        features = SpiritualFeatureId.entries,
-                        onFeatureClick = onFeatureClick
-                    )
-                }
-            }
-
-            // 5. Daily Sadhana Progress Tracker
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader(
-                        title = "Daily Sadhana Tracker",
-                        actionText = "Open Sadhana",
-                        onActionClick = { onOpenTab(MainTab.SADHANA) }
-                    )
-                    DailySadhanaCard(
-                        sadhana = sadhanaState,
-                        onIncrementRound = onIncrementRound,
-                        onOpenJapaCounter = { onFeatureClick(SpiritualFeatureId.JAPA_COUNTER) },
-                        onOpenSadhanaTab = { onOpenTab(MainTab.SADHANA) }
-                    )
-                }
-            }
-
-            // 6. Upcoming Festivals & Ekadashi Reminders
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader(
-                        title = "Festivals & Ekadashi",
-                        actionText = "Calendar",
-                        onActionClick = { onFeatureClick(SpiritualFeatureId.VAISHNAVA_CALENDAR) }
-                    )
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(festivals, key = { it.id }) { festival ->
-                            FestivalReminderCard(
-                                festival = festival,
-                                isReminderEnabled = festival.id in ekadashiReminderIds,
-                                onToggleReminder = { onToggleEkadashiReminder(festival.id) },
-                                onCardClick = { onFeatureClick(SpiritualFeatureId.VAISHNAVA_CALENDAR) }
+                    val dailyMsg = syncedContent?.dailyMessage.orEmpty()
+                    if (dailyMsg.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                        ) {
+                            Text(
+                                text = dailyMsg,
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                             )
                         }
                     }
                 }
-            }
 
-            // 7. Latest Announcements & Temple Events
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader(
-                        title = "Temple Events & Announcements",
-                        actionText = "View All",
-                        onActionClick = { onOpenTab(MainTab.EVENTS) }
-                    )
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        announcements.forEach { item ->
-                            AnnouncementCard(
-                                announcement = item,
-                                onClick = { onAnnouncementClick(item) }
-                            )
+                orderedKeys.forEach { key ->
+                    when (key) {
+                        "darshan_carousel" -> if (darshanSlides.isNotEmpty()) {
+                            item(key = "sec_darshan") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    SectionHeader(
+                                        title = "Daily Darshan",
+                                        actionText = "Live Altar",
+                                        onActionClick = { onFeatureClick(SpiritualFeatureId.LIVE_DARSHAN) }
+                                    )
+                                    DailyDarshanCarousel(
+                                        slides = darshanSlides,
+                                        onSlideClick = { onFeatureClick(SpiritualFeatureId.LIVE_DARSHAN) }
+                                    )
+                                }
+                            }
+                        }
+
+                        "verse_of_the_day" -> item(key = "sec_votd") {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                SectionHeader(
+                                    title = "Verse of the Day",
+                                    actionText = "Bhagavad Gita",
+                                    onActionClick = { onFeatureClick(SpiritualFeatureId.BHAGAVAD_GITA) }
+                                )
+                                VerseOfTheDayCard(
+                                    verse = verseOfTheDay,
+                                    onReadMoreClick = { onFeatureClick(SpiritualFeatureId.BHAGAVAD_GITA) }
+                                )
+                            }
+                        }
+
+                        "quick_features" -> item(key = "sec_features") {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                SectionHeader(
+                                    title = "Spiritual Features",
+                                    actionText = "Explore All",
+                                    onActionClick = { onOpenTab(MainTab.EXPLORE) }
+                                )
+                                QuickAccessFeaturesGrid(
+                                    features = SpiritualFeatureId.entries,
+                                    onFeatureClick = onFeatureClick
+                                )
+                            }
+                        }
+
+                        "sadhana_tracker" -> item(key = "sec_sadhana") {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                SectionHeader(
+                                    title = "Daily Sadhana Tracker",
+                                    actionText = "Open Sadhana",
+                                    onActionClick = { onOpenTab(MainTab.SADHANA) }
+                                )
+                                DailySadhanaCard(
+                                    sadhana = sadhanaState,
+                                    onIncrementRound = onIncrementRound,
+                                    onOpenJapaCounter = { onFeatureClick(SpiritualFeatureId.JAPA_COUNTER) },
+                                    onOpenSadhanaTab = { onOpenTab(MainTab.SADHANA) }
+                                )
+                            }
+                        }
+
+                        "festivals_ekadashi" -> if (festivals.isNotEmpty()) {
+                            item(key = "sec_festivals") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    SectionHeader(
+                                        title = "Festivals & Ekadashi",
+                                        actionText = "Calendar",
+                                        onActionClick = { onFeatureClick(SpiritualFeatureId.VAISHNAVA_CALENDAR) }
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        items(festivals, key = { it.id }) { festival ->
+                                            FestivalReminderCard(
+                                                festival = festival,
+                                                isReminderEnabled = festival.id in ekadashiReminderIds,
+                                                onToggleReminder = { onToggleEkadashiReminder(festival.id) },
+                                                onCardClick = { onFeatureClick(SpiritualFeatureId.VAISHNAVA_CALENDAR) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        "announcements" -> if (announcements.isNotEmpty()) {
+                            item(key = "sec_announcements") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    SectionHeader(
+                                        title = "Temple Events & Announcements",
+                                        actionText = "View All",
+                                        onActionClick = { onOpenTab(MainTab.EVENTS) }
+                                    )
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        announcements.forEach { item ->
+                                            AnnouncementCard(
+                                                announcement = item,
+                                                onClick = { onAnnouncementClick(item) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

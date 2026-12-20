@@ -1,5 +1,6 @@
 package com.vikas.brajdhambhakticentre.data
 
+import android.content.Context
 import com.vikas.brajdhambhakticentre.BuildConfig
 import com.vikas.brajdhambhakticentre.ui.auth.DevoteeProfile
 import com.vikas.brajdhambhakticentre.ui.auth.SpiritualJourneyStage
@@ -13,24 +14,22 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-data class SyncedMobileContent(
-    val dailyMessage: String = "",
-    val verseOfTheDay: GitaVerse? = null,
-    val darshanSlides: List<DarshanSlide> = emptyList(),
-    val festivals: List<FestivalItem> = emptyList(),
-    val announcements: List<AnnouncementItem> = emptyList()
-)
-
 object RemoteSyncClient {
     private val baseUrl: String
         get() = BuildConfig.BACKEND_URL.trimEnd('/')
 
-    suspend fun fetchMobileSync(): SyncedMobileContent? = withContext(Dispatchers.IO) {
+    suspend fun fetchMobileSync(context: Context? = null): SyncedMobileContent? = withContext(Dispatchers.IO) {
+        val cache = context?.let { ContentCacheManager(it) }
+
         if (SupabaseClient.isConfigured) {
             val sbContent = SupabaseClient.fetchLiveContent()
-            if (sbContent != null) return@withContext sbContent
+            if (sbContent != null) {
+                cache?.save(sbContent)
+                return@withContext sbContent
+            }
         }
-        runCatching {
+
+        val backendContent = runCatching {
             val conn = (URL("$baseUrl/api/mobile/sync").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 2500
@@ -42,6 +41,26 @@ object RemoteSyncClient {
 
             val settings = json.optJSONObject("app_settings")
             val dailyMessage = settings?.optString("daily_message", "").orEmpty()
+            val appName = settings?.optString("app_name", "Brajdham Bhakti Centre") ?: "Brajdham Bhakti Centre"
+            val maintenanceMode = settings?.optString("maintenance_mode", "false") == "true"
+
+            val secArr = json.optJSONArray("home_sections")
+            val homeSections = buildList {
+                if (secArr != null) {
+                    for (i in 0 until secArr.length()) {
+                        val s = secArr.getJSONObject(i)
+                        add(
+                            HomeSectionConfig(
+                                sectionKey = s.optString("section_key"),
+                                title = s.optString("title"),
+                                subtitle = s.optString("subtitle"),
+                                isVisible = s.optBoolean("is_visible", true),
+                                position = s.optInt("position", i)
+                            )
+                        )
+                    }
+                }
+            }
 
             val verseObj = json.optJSONObject("verse_of_the_day")
             val verse = verseObj?.let {
@@ -52,6 +71,62 @@ object RemoteSyncClient {
                     translation = it.optString("translation"),
                     purport = it.optString("purport")
                 )
+            }
+
+            val scrArr = json.optJSONArray("scriptures")
+            val scriptures = buildList {
+                if (scrArr != null) {
+                    for (i in 0 until scrArr.length()) {
+                        val v = scrArr.getJSONObject(i)
+                        add(
+                            GitaVerse(
+                                reference = v.optString("reference"),
+                                sanskrit = v.optString("sanskrit"),
+                                transliteration = v.optString("transliteration"),
+                                translation = v.optString("translation"),
+                                purport = v.optString("purport")
+                            )
+                        )
+                    }
+                }
+            }
+
+            val crsArr = json.optJSONArray("courses")
+            val courses = buildList {
+                if (crsArr != null) {
+                    for (i in 0 until crsArr.length()) {
+                        val c = crsArr.getJSONObject(i)
+                        val lArr = c.optJSONArray("lessons")
+                        val lessons = buildList {
+                            if (lArr != null) {
+                                for (j in 0 until lArr.length()) {
+                                    val l = lArr.getJSONObject(j)
+                                    add(
+                                        LessonItem(
+                                            id = l.optInt("id"),
+                                            courseId = l.optInt("course_id"),
+                                            title = l.optString("title"),
+                                            description = l.optString("description"),
+                                            mediaType = l.optString("media_type", "Video"),
+                                            mediaUrl = l.optString("media_url"),
+                                            durationMinutes = l.optInt("duration_minutes", 15)
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        add(
+                            CourseItem(
+                                id = c.optInt("id"),
+                                title = c.optString("title"),
+                                level = c.optString("level", "Beginner"),
+                                accessType = c.optString("access_type", "Free"),
+                                description = c.optString("description"),
+                                lessons = lessons
+                            )
+                        )
+                    }
+                }
             }
 
             val bannersArr = json.optJSONArray("banners")
@@ -111,13 +186,26 @@ object RemoteSyncClient {
             }
 
             SyncedMobileContent(
+                appName = appName,
                 dailyMessage = dailyMessage,
+                maintenanceMode = maintenanceMode,
+                homeSections = homeSections,
                 verseOfTheDay = verse,
+                scriptures = scriptures,
+                courses = courses,
                 darshanSlides = slides,
                 festivals = festivals,
-                announcements = announcements
+                announcements = announcements,
+                fromCache = false
             )
         }.getOrNull()
+
+        if (backendContent != null) {
+            cache?.save(backendContent)
+            return@withContext backendContent
+        }
+
+        cache?.load()
     }
 
     suspend fun syncRegisteredDevotee(profile: DevoteeProfile) = withContext(Dispatchers.IO) {

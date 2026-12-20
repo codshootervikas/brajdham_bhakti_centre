@@ -42,6 +42,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.vikas.brajdhambhakticentre.data.SyncedMobileContent
 
 @Composable
 fun ExploreScreen(
@@ -348,14 +350,20 @@ private fun SadhanaCheckRow(
     }
 }
 
+@androidx.compose.material3.ExperimentalMaterial3Api::class
 @Composable
 fun EventsScreen(
     ekadashiReminderIds: Set<String>,
     onToggleEkadashiReminder: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    syncedContent: SyncedMobileContent? = null,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {}
 ) {
+    val festivals = syncedContent?.festivals ?: SpiritualContentRepository.upcomingFestivals
+    val announcements = syncedContent?.announcements ?: SpiritualContentRepository.announcements
     var selectedAnnouncement by rememberSaveable { mutableStateOf<String?>(null) }
-    val activeDialogItem = SpiritualContentRepository.announcements.firstOrNull {
+    val activeDialogItem = announcements.firstOrNull {
         it.id == selectedAnnouncement
     }
 
@@ -384,35 +392,40 @@ fun EventsScreen(
         )
     }
 
-    Box(
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentAlignment = Alignment.TopCenter
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 680.dp),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
         ) {
-            item {
-                Text(
-                    text = "Festivals, Ekadashi & Events",
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-            }
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 680.dp),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                item {
+                    Text(
+                        text = "Festivals, Ekadashi & Events",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
 
-            item {
-                Text(
-                    text = "Upcoming Ekadashi & Festivals",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                )
-            }
+                item {
+                    Text(
+                        text = "Upcoming Ekadashi & Festivals",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
 
-            items(SpiritualContentRepository.upcomingFestivals, key = { it.id }) { festival ->
+                items(festivals, key = { it.id }) { festival ->
                 val reminded = festival.id in ekadashiReminderIds
                 Card(
                     shape = RoundedCornerShape(16.dp),
@@ -474,7 +487,7 @@ fun EventsScreen(
                 )
             }
 
-            items(SpiritualContentRepository.announcements, key = { it.id }) { item ->
+            items(announcements, key = { it.id }) { item ->
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

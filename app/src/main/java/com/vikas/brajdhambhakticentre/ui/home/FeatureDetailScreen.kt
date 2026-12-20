@@ -56,6 +56,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.vikas.brajdhambhakticentre.R
+import com.vikas.brajdhambhakticentre.data.CourseItem
+import com.vikas.brajdhambhakticentre.data.SyncedMobileContent
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,7 +70,8 @@ fun FeatureDetailScreen(
     onResetJapaBeads: () -> Unit,
     onToggleEkadashiReminder: (String) -> Unit,
     onShowMessage: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    syncedContent: SyncedMobileContent? = null
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -118,10 +121,16 @@ fun FeatureDetailScreen(
                 }
 
                 SpiritualFeatureId.BHAGAVAD_GITA -> {
+                    val liveVerses = syncedContent?.scriptures.orEmpty()
+                    val headerVerse = syncedContent?.verseOfTheDay ?: SpiritualContentRepository.verseOfTheDay
                     SimpleListDetailContent(
-                        headerTitle = SpiritualContentRepository.verseOfTheDay.reference,
-                        headerBody = SpiritualContentRepository.verseOfTheDay.translation,
-                        items = SpiritualContentRepository.gitaChapters,
+                        headerTitle = headerVerse.reference,
+                        headerBody = headerVerse.translation,
+                        items = if (liveVerses.isNotEmpty()) {
+                            liveVerses.map { "${it.reference} — ${it.translation}" }
+                        } else {
+                            SpiritualContentRepository.gitaChapters
+                        },
                         onItemClick = { onShowMessage("Opening $it") }
                     )
                 }
@@ -158,7 +167,8 @@ fun FeatureDetailScreen(
                 SpiritualFeatureId.VAISHNAVA_CALENDAR -> {
                     EventsScreen(
                         ekadashiReminderIds = ekadashiReminderIds,
-                        onToggleEkadashiReminder = onToggleEkadashiReminder
+                        onToggleEkadashiReminder = onToggleEkadashiReminder,
+                        syncedContent = syncedContent
                     )
                 }
 
@@ -182,17 +192,102 @@ fun FeatureDetailScreen(
                 }
 
                 SpiritualFeatureId.SPIRITUAL_COURSES -> {
-                    InteractiveActionListContent(
-                        header = "Structured Spiritual Courses",
-                        items = listOf(
-                            "Discover Yourself (6 Weeks)" to "Foundational introduction to Bhagavad Gita & Mantra Meditation",
-                            "Bhagavad Gita Study Circle" to "Weekly interactive verse-by-verse exploration",
-                            "Bhakti Shastri Preparation" to "Deep study of Gita, Nectar of Devotion & Isopanisad"
-                        ),
-                        actionLabel = "Enroll",
-                        completedLabel = "Enrolled",
-                        onAction = { onShowMessage("Enrolled in $it") }
+                    val courses = syncedContent?.courses.orEmpty()
+                    if (courses.isNotEmpty()) {
+                        DynamicCoursesListContent(
+                            courses = courses,
+                            onEnroll = { onShowMessage("Enrolled in ${it.title}") }
+                        )
+                    } else {
+                        InteractiveActionListContent(
+                            header = "Structured Spiritual Courses",
+                            items = listOf(
+                                "Discover Yourself (6 Weeks)" to "Foundational introduction to Bhagavad Gita & Mantra Meditation",
+                                "Bhagavad Gita Study Circle" to "Weekly interactive verse-by-verse exploration",
+                                "Bhakti Shastri Preparation" to "Deep study of Gita, Nectar of Devotion & Isopanisad"
+                            ),
+                            actionLabel = "Enroll",
+                            completedLabel = "Enrolled",
+                            onAction = { onShowMessage("Enrolled in $it") }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DynamicCoursesListContent(
+    courses: List<CourseItem>,
+    onEnroll: (CourseItem) -> Unit
+) {
+    var enrolledIds by rememberSaveable { mutableStateOf(setOf<Int>()) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 680.dp),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text(
+                text = "Published Courses (${courses.size})",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+            )
+        }
+        items(courses, key = { it.id }) { course ->
+            val enrolled = course.id in enrolledIds
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = course.title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                     )
+                    Text(
+                        text = "${course.level} • ${course.accessType} • ${course.lessons.size} lessons",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (course.description.isNotBlank()) {
+                        Text(
+                            text = course.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    course.lessons.forEach { lesson ->
+                        Text(
+                            text = "• ${lesson.title} (${lesson.mediaType} • ${lesson.durationMinutes}m)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    if (enrolled) {
+                        FilledTonalButton(onClick = {}, enabled = false) {
+                            Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Enrolled")
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                enrolledIds = enrolledIds + course.id
+                                onEnroll(course)
+                            }
+                        ) {
+                            Text("Enroll Now")
+                        }
+                    }
                 }
             }
         }
@@ -282,6 +377,83 @@ private fun JapaCounterContent(
 }
 
 @Composable
+private fun DynamicCoursesListContent(
+    courses: List<CourseItem>,
+    onEnroll: (CourseItem) -> Unit
+) {
+    var enrolledIds by rememberSaveable { mutableStateOf(setOf<Int>()) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 680.dp),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text(
+                text = "Published Courses (${courses.size})",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+            )
+        }
+        items(courses, key = { it.id }) { course ->
+            val enrolled = course.id in enrolledIds
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = course.title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "${course.level} • ${course.accessType} • ${course.lessons.size} lessons",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (course.description.isNotBlank()) {
+                        Text(
+                            text = course.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    course.lessons.forEach { lesson ->
+                        Text(
+                            text = "• ${lesson.title} (${lesson.mediaType} • ${lesson.durationMinutes}m)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    if (enrolled) {
+                        FilledTonalButton(onClick = {}, enabled = false) {
+                            Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Enrolled")
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                enrolledIds = enrolledIds + course.id
+                                onEnroll(course)
+                            }
+                        ) {
+                            Text("Enroll Now")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SimpleListDetailContent(
     headerTitle: String,
     headerBody: String,
@@ -332,6 +504,83 @@ private fun SimpleListDetailContent(
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                     modifier = Modifier.padding(16.dp)
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DynamicCoursesListContent(
+    courses: List<CourseItem>,
+    onEnroll: (CourseItem) -> Unit
+) {
+    var enrolledIds by rememberSaveable { mutableStateOf(setOf<Int>()) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 680.dp),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text(
+                text = "Published Courses (${courses.size})",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+            )
+        }
+        items(courses, key = { it.id }) { course ->
+            val enrolled = course.id in enrolledIds
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = course.title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "${course.level} • ${course.accessType} • ${course.lessons.size} lessons",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (course.description.isNotBlank()) {
+                        Text(
+                            text = course.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    course.lessons.forEach { lesson ->
+                        Text(
+                            text = "• ${lesson.title} (${lesson.mediaType} • ${lesson.durationMinutes}m)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    if (enrolled) {
+                        FilledTonalButton(onClick = {}, enabled = false) {
+                            Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Enrolled")
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                enrolledIds = enrolledIds + course.id
+                                onEnroll(course)
+                            }
+                        ) {
+                            Text("Enroll Now")
+                        }
+                    }
+                }
             }
         }
     }
@@ -415,6 +664,83 @@ private fun AudioPlayableListContent(
 }
 
 @Composable
+private fun DynamicCoursesListContent(
+    courses: List<CourseItem>,
+    onEnroll: (CourseItem) -> Unit
+) {
+    var enrolledIds by rememberSaveable { mutableStateOf(setOf<Int>()) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 680.dp),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text(
+                text = "Published Courses (${courses.size})",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+            )
+        }
+        items(courses, key = { it.id }) { course ->
+            val enrolled = course.id in enrolledIds
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = course.title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "${course.level} • ${course.accessType} • ${course.lessons.size} lessons",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (course.description.isNotBlank()) {
+                        Text(
+                            text = course.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    course.lessons.forEach { lesson ->
+                        Text(
+                            text = "• ${lesson.title} (${lesson.mediaType} • ${lesson.durationMinutes}m)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    if (enrolled) {
+                        FilledTonalButton(onClick = {}, enabled = false) {
+                            Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Enrolled")
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                enrolledIds = enrolledIds + course.id
+                                onEnroll(course)
+                            }
+                        ) {
+                            Text("Enroll Now")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun LiveDarshanContent() {
     LazyColumn(
         modifier = Modifier
@@ -469,6 +795,83 @@ private fun LiveDarshanContent() {
                 ) {
                     Text(name, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
                     Text(time, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DynamicCoursesListContent(
+    courses: List<CourseItem>,
+    onEnroll: (CourseItem) -> Unit
+) {
+    var enrolledIds by rememberSaveable { mutableStateOf(setOf<Int>()) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 680.dp),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text(
+                text = "Published Courses (${courses.size})",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+            )
+        }
+        items(courses, key = { it.id }) { course ->
+            val enrolled = course.id in enrolledIds
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = course.title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "${course.level} • ${course.accessType} • ${course.lessons.size} lessons",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (course.description.isNotBlank()) {
+                        Text(
+                            text = course.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    course.lessons.forEach { lesson ->
+                        Text(
+                            text = "• ${lesson.title} (${lesson.mediaType} • ${lesson.durationMinutes}m)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    if (enrolled) {
+                        FilledTonalButton(onClick = {}, enabled = false) {
+                            Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Enrolled")
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                enrolledIds = enrolledIds + course.id
+                                onEnroll(course)
+                            }
+                        ) {
+                            Text("Enroll Now")
+                        }
+                    }
                 }
             }
         }
@@ -533,6 +936,83 @@ private fun InteractiveActionListContent(
                             }
                         ) {
                             Text(actionLabel)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DynamicCoursesListContent(
+    courses: List<CourseItem>,
+    onEnroll: (CourseItem) -> Unit
+) {
+    var enrolledIds by rememberSaveable { mutableStateOf(setOf<Int>()) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 680.dp),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text(
+                text = "Published Courses (${courses.size})",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+            )
+        }
+        items(courses, key = { it.id }) { course ->
+            val enrolled = course.id in enrolledIds
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = course.title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "${course.level} • ${course.accessType} • ${course.lessons.size} lessons",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (course.description.isNotBlank()) {
+                        Text(
+                            text = course.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    course.lessons.forEach { lesson ->
+                        Text(
+                            text = "• ${lesson.title} (${lesson.mediaType} • ${lesson.durationMinutes}m)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    if (enrolled) {
+                        FilledTonalButton(onClick = {}, enabled = false) {
+                            Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Enrolled")
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                enrolledIds = enrolledIds + course.id
+                                onEnroll(course)
+                            }
+                        ) {
+                            Text("Enroll Now")
                         }
                     }
                 }

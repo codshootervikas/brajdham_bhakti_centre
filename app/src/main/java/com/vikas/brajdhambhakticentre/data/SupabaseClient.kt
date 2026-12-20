@@ -319,6 +319,29 @@ object SupabaseClient {
     suspend fun fetchLiveContent(): SyncedMobileContent? = withContext(Dispatchers.IO) {
         if (!isConfigured) return@withContext null
         runCatching {
+            val settingsJson = getJsonArray("$baseUrl/rest/v1/application_settings?select=key,value")
+            val settingsMap = mutableMapOf<String, String>()
+            for (i in 0 until settingsJson.length()) {
+                val s = settingsJson.getJSONObject(i)
+                settingsMap[s.optString("key")] = s.optString("value")
+            }
+
+            val sectionsJson = getJsonArray("$baseUrl/rest/v1/home_sections?is_visible=eq.true&order=position.asc")
+            val homeSections = buildList {
+                for (i in 0 until sectionsJson.length()) {
+                    val s = sectionsJson.getJSONObject(i)
+                    add(
+                        HomeSectionConfig(
+                            sectionKey = s.optString("section_key"),
+                            title = s.optString("title"),
+                            subtitle = s.optString("subtitle"),
+                            isVisible = s.optBoolean("is_visible", true),
+                            position = s.optInt("position", i)
+                        )
+                    )
+                }
+            }
+
             val bannersJson = getJsonArray("$baseUrl/rest/v1/home_banners?is_active=eq.true&order=position.asc")
             val slides = buildList {
                 for (i in 0 until bannersJson.length()) {
@@ -334,17 +357,64 @@ object SupabaseClient {
                 }
             }
 
-            val versesJson = getJsonArray("$baseUrl/rest/v1/scripture_verses?is_verse_of_the_day=eq.true&limit=1")
-            val verse = if (versesJson.length() > 0) {
-                val v = versesJson.getJSONObject(0)
-                GitaVerse(
-                    reference = v.optString("reference"),
-                    sanskrit = v.optString("sanskrit"),
-                    transliteration = v.optString("transliteration"),
-                    translation = v.optString("translation"),
-                    purport = v.optString("purport")
+            val scripturesJson = getJsonArray(
+                "$baseUrl/rest/v1/scripture_verses?select=*&order=is_verse_of_the_day.desc,id.desc"
+            )
+            var votd: GitaVerse? = null
+            val scriptures = buildList {
+                for (i in 0 until scripturesJson.length()) {
+                    val v = scripturesJson.getJSONObject(i)
+                    val item = GitaVerse(
+                        reference = v.optString("reference"),
+                        sanskrit = v.optString("sanskrit"),
+                        transliteration = v.optString("transliteration"),
+                        translation = v.optString("translation"),
+                        purport = v.optString("purport")
+                    )
+                    if (v.optBoolean("is_verse_of_the_day", false) && votd == null) {
+                        votd = item
+                    }
+                    add(item)
+                }
+            }
+            if (votd == null && scriptures.isNotEmpty()) {
+                votd = scriptures.first()
+            }
+
+            val coursesJson = getJsonArray("$baseUrl/rest/v1/courses?status=eq.Published&order=id.desc")
+            val lessonsJson = getJsonArray("$baseUrl/rest/v1/course_lessons?order=position.asc")
+            val lessonsByCourse = mutableMapOf<Int, MutableList<LessonItem>>()
+            for (i in 0 until lessonsJson.length()) {
+                val l = lessonsJson.getJSONObject(i)
+                val cid = l.optInt("course_id")
+                lessonsByCourse.getOrPut(cid) { mutableListOf() }.add(
+                    LessonItem(
+                        id = l.optInt("id"),
+                        courseId = cid,
+                        title = l.optString("title"),
+                        description = l.optString("description"),
+                        mediaType = l.optString("media_type", "Video"),
+                        mediaUrl = l.optString("media_url"),
+                        durationMinutes = l.optInt("duration_minutes", 15)
+                    )
                 )
-            } else null
+            }
+            val courses = buildList {
+                for (i in 0 until coursesJson.length()) {
+                    val c = coursesJson.getJSONObject(i)
+                    val cid = c.optInt("id")
+                    add(
+                        CourseItem(
+                            id = cid,
+                            title = c.optString("title"),
+                            level = c.optString("level", "Beginner"),
+                            accessType = c.optString("access_type", "Free"),
+                            description = c.optString("description"),
+                            lessons = lessonsByCourse[cid].orEmpty()
+                        )
+                    )
+                }
+            }
 
             val eventsJson = getJsonArray("$baseUrl/rest/v1/events?is_published=eq.true&order=event_date.asc")
             val festivals = mutableListOf<FestivalItem>()
@@ -364,11 +434,33 @@ object SupabaseClient {
                 }
             }
 
+            val annJson = getJsonArray("$baseUrl/rest/v1/announcements?is_published=eq.true&order=id.desc")
+            for (i in 0 until annJson.length()) {
+                val a = annJson.getJSONObject(i)
+                announcements.add(
+                    AnnouncementItem(
+                        id = "ann_${a.optInt("id")}",
+                        title = a.optString("title"),
+                        schedule = a.optString("schedule"),
+                        location = a.optString("location"),
+                        description = a.optString("description"),
+                        tag = a.optString("tag", "General")
+                    )
+                )
+            }
+
             SyncedMobileContent(
-                verseOfTheDay = verse,
+                appName = settingsMap["app_name"] ?: "Brajdham Bhakti Centre",
+                dailyMessage = settingsMap["daily_message"].orEmpty(),
+                maintenanceMode = settingsMap["maintenance_mode"] == "true",
+                homeSections = homeSections,
+                verseOfTheDay = votd,
+                scriptures = scriptures,
+                courses = courses,
                 darshanSlides = slides,
                 festivals = festivals,
-                announcements = announcements
+                announcements = announcements,
+                fromCache = false
             )
         }.getOrNull()
     }

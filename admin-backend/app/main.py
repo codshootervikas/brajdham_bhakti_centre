@@ -209,6 +209,22 @@ def list_roles(_: dict = Depends(get_current_admin)) -> dict[str, Any]:
 
 @app.get("/api/admin/audit-logs")
 def get_audit_logs(_: dict = Depends(require_permission("security", "view"))) -> list[dict[str, Any]]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            rows = (
+                sb.table("admin_activity_logs")
+                .select("*")
+                .order("id", desc=True)
+                .limit(100)
+                .execute()
+                .data
+                or []
+            )
+            return [
+                {**r, "role": r.get("role_name", r.get("role", ""))}
+                for r in rows
+            ]
     with get_db() as conn:
         rows = conn.execute("SELECT * FROM audit_logs ORDER BY id DESC LIMIT 100").fetchall()
     return [dict(r) for r in rows]
@@ -218,6 +234,48 @@ def get_audit_logs(_: dict = Depends(require_permission("security", "view"))) ->
 
 @app.get("/api/admin/dashboard")
 def get_dashboard(_: dict = Depends(require_permission("dashboard", "view"))) -> dict[str, Any]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            users = sb.table("user_profiles").select("status,spiritual_journey").execute().data or []
+            courses = sb.table("courses").select("id").execute().data or []
+            lessons = sb.table("course_lessons").select("id").execute().data or []
+            enrols = sb.table("course_enrolments").select("status").execute().data or []
+            events = sb.table("events").select("id").eq("is_published", True).execute().data or []
+            logs = (
+                sb.table("admin_activity_logs")
+                .select("*")
+                .order("id", desc=True)
+                .limit(8)
+                .execute()
+                .data
+                or []
+            )
+            total_users = len(users)
+            active_users = sum(1 for u in users if u.get("status") == "active")
+            counts: dict[str, int] = {}
+            for u in users:
+                j = u.get("spiritual_journey") or "New to spirituality"
+                counts[j] = counts.get(j, 0) + 1
+            return {
+                "kpis": {
+                    "total_users": total_users,
+                    "active_users": active_users,
+                    "inactive_users": total_users - active_users,
+                    "new_registrations_7d": total_users,
+                    "total_courses": len(courses),
+                    "total_lessons": len(lessons),
+                    "course_enrolments": len(enrols),
+                    "course_completions": sum(1 for e in enrols if e.get("status") == "completed"),
+                    "upcoming_events": len(events),
+                },
+                "journey_breakdown": [{"spiritual_journey": k, "count": v} for k, v in counts.items()],
+                "recent_activities": [
+                    {**r, "role": r.get("role_name", r.get("role", ""))}
+                    for r in logs
+                ],
+            }
+
     with get_db() as conn:
         total_users = conn.execute("SELECT COUNT(*) FROM devotee_users").fetchone()[0]
         active_users = conn.execute("SELECT COUNT(*) FROM devotee_users WHERE status = 'active'").fetchone()[0]
@@ -436,6 +494,22 @@ def export_users_csv(admin: dict = Depends(require_permission("users", "export")
 
 @app.get("/api/admin/courses")
 def list_courses(_: dict = Depends(require_permission("courses", "view"))) -> list[dict[str, Any]]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            cats = {c["id"]: c["name"] for c in (sb.table("course_categories").select("id,name").execute().data or [])}
+            courses = sb.table("courses").select("*").order("id", desc=True).execute().data or []
+            lessons = sb.table("course_lessons").select("*").order("position").execute().data or []
+            enrols = sb.table("course_enrolments").select("course_id,status").execute().data or []
+            lessons_by_course: dict[int, list[dict[str, Any]]] = {}
+            for l in lessons:
+                lessons_by_course.setdefault(l["course_id"], []).append(l)
+            for c in courses:
+                c["category"] = cats.get(c.get("category_id"), "General")
+                c["lessons"] = lessons_by_course.get(c["id"], [])
+                c["enrolments_count"] = sum(1 for e in enrols if e["course_id"] == c["id"])
+                c["completions_count"] = sum(1 for e in enrols if e["course_id"] == c["id"] and e.get("status") == "completed")
+            return courses
     with get_db() as conn:
         courses = [dict(r) for r in conn.execute("SELECT * FROM courses ORDER BY id DESC").fetchall()]
         for c in courses:
@@ -452,6 +526,27 @@ def create_course(
     payload: CoursePayload,
     admin: dict = Depends(require_permission("courses", "create")),
 ) -> dict[str, Any]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            cat_rows = sb.table("course_categories").select("id").eq("name", payload.category).limit(1).execute().data or []
+            if cat_rows:
+                cat_id = cat_rows[0]["id"]
+            else:
+                cat_id = sb.table("course_categories").insert({"name": payload.category}).execute().data[0]["id"]
+            row = sb.table("courses").insert({
+                "title": payload.title,
+                "category_id": cat_id,
+                "level": payload.level,
+                "access_type": payload.access_type,
+                "status": payload.status,
+                "description": payload.description,
+            }).execute().data[0]
+            row["category"] = payload.category
+            row["lessons"] = []
+            row["enrolments_count"] = 0
+            log_audit(admin["email"], admin["role"], "CREATE", "course", str(row["id"]), f"Created course {payload.title}")
+            return row
     with get_db() as conn:
         cur = conn.execute(
             """
@@ -473,6 +568,23 @@ def update_course(
     payload: CoursePayload,
     admin: dict = Depends(require_permission("courses", "edit")),
 ) -> dict[str, Any]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            res = sb.table("courses").update({
+                "title": payload.title,
+                "level": payload.level,
+                "access_type": payload.access_type,
+                "status": payload.status,
+                "description": payload.description,
+            }).eq("id", course_id).execute()
+            if not res.data:
+                raise HTTPException(status_code=404, detail="Course not found")
+            row = res.data[0]
+            row["category"] = payload.category
+            row["lessons"] = sb.table("course_lessons").select("*").eq("course_id", course_id).order("position").execute().data or []
+            log_audit(admin["email"], admin["role"], "UPDATE", "course", str(course_id), f"Updated course {payload.title}")
+            return row
     with get_db() as conn:
         conn.execute(
             """
@@ -499,6 +611,12 @@ def delete_course(
     course_id: int,
     admin: dict = Depends(require_permission("courses", "delete")),
 ) -> dict[str, str]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            sb.table("courses").delete().eq("id", course_id).execute()
+            log_audit(admin["email"], admin["role"], "DELETE", "course", str(course_id), "Deleted course")
+            return {"status": "deleted"}
     with get_db() as conn:
         res = conn.execute("DELETE FROM courses WHERE id = ?", (course_id,))
     if res.rowcount == 0:
@@ -513,6 +631,22 @@ def add_lesson(
     payload: LessonPayload,
     admin: dict = Depends(require_permission("courses", "edit")),
 ) -> dict[str, Any]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            existing = sb.table("course_lessons").select("position").eq("course_id", course_id).order("position", desc=True).limit(1).execute().data or []
+            next_pos = (existing[0]["position"] + 1) if existing else 0
+            row = sb.table("course_lessons").insert({
+                "course_id": course_id,
+                "title": payload.title,
+                "description": payload.description,
+                "media_type": payload.media_type,
+                "media_url": payload.media_url,
+                "duration_minutes": payload.duration_minutes,
+                "position": next_pos,
+            }).execute().data[0]
+            log_audit(admin["email"], admin["role"], "CREATE", "lesson", str(row["id"]), f"Added lesson {payload.title}")
+            return row
     with get_db() as conn:
         max_pos = conn.execute(
             "SELECT COALESCE(MAX(position), -1) FROM course_lessons WHERE course_id = ?",
@@ -537,6 +671,13 @@ def reorder_lessons(
     payload: ReorderIdsPayload,
     admin: dict = Depends(require_permission("courses", "edit")),
 ) -> dict[str, str]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            for idx, lesson_id in enumerate(payload.ordered_ids):
+                sb.table("course_lessons").update({"position": idx}).eq("id", lesson_id).eq("course_id", course_id).execute()
+            log_audit(admin["email"], admin["role"], "REORDER", "course_lessons", str(course_id), "Reordered lessons")
+            return {"status": "reordered"}
     with get_db() as conn:
         for idx, lesson_id in enumerate(payload.ordered_ids):
             conn.execute(
@@ -552,6 +693,12 @@ def delete_lesson(
     lesson_id: int,
     admin: dict = Depends(require_permission("courses", "delete")),
 ) -> dict[str, str]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            sb.table("course_lessons").delete().eq("id", lesson_id).execute()
+            log_audit(admin["email"], admin["role"], "DELETE", "lesson", str(lesson_id), "Deleted lesson")
+            return {"status": "deleted"}
     with get_db() as conn:
         conn.execute("DELETE FROM course_lessons WHERE id = ?", (lesson_id,))
     log_audit(admin["email"], admin["role"], "DELETE", "lesson", str(lesson_id), "Deleted lesson")
@@ -566,6 +713,15 @@ def list_scriptures(
     language: str = Query(default=""),
     _: dict = Depends(require_permission("scriptures", "view")),
 ) -> list[dict[str, Any]]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            q = sb.table("scripture_verses").select("*").order("is_verse_of_the_day", desc=True).order("id", desc=True)
+            if scripture_type.strip():
+                q = q.eq("scripture_type", scripture_type.strip())
+            if language.strip():
+                q = q.eq("language", language.strip())
+            return q.execute().data or []
     sql = "SELECT * FROM scriptures WHERE 1=1"
     params: list[Any] = []
     if scripture_type.strip():
@@ -585,6 +741,25 @@ def create_scripture(
     payload: ScripturePayload,
     admin: dict = Depends(require_permission("scriptures", "create")),
 ) -> dict[str, Any]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            if payload.is_verse_of_the_day:
+                sb.table("scripture_verses").update({"is_verse_of_the_day": False}).neq("id", 0).execute()
+            row = sb.table("scripture_verses").insert({
+                "scripture_type": payload.scripture_type,
+                "reference": payload.reference,
+                "sanskrit": payload.sanskrit,
+                "transliteration": payload.transliteration,
+                "translation": payload.translation,
+                "purport": payload.purport,
+                "language": payload.language,
+                "source_ref": payload.source_ref,
+                "is_verse_of_the_day": payload.is_verse_of_the_day,
+                "scheduled_date": payload.scheduled_date or None,
+            }).execute().data[0]
+            log_audit(admin["email"], admin["role"], "CREATE", "scripture", str(row["id"]), f"Added {payload.reference}")
+            return row
     with get_db() as conn:
         if payload.is_verse_of_the_day:
             conn.execute("UPDATE scriptures SET is_verse_of_the_day = 0")
@@ -617,6 +792,15 @@ def set_verse_of_day(
     scripture_id: int,
     admin: dict = Depends(require_permission("scriptures", "publish")),
 ) -> dict[str, str]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            sb.table("scripture_verses").update({"is_verse_of_the_day": False}).neq("id", 0).execute()
+            res = sb.table("scripture_verses").update({"is_verse_of_the_day": True}).eq("id", scripture_id).execute()
+            if not res.data:
+                raise HTTPException(status_code=404, detail="Scripture not found")
+            log_audit(admin["email"], admin["role"], "PUBLISH", "scripture", str(scripture_id), "Set as Verse of the Day")
+            return {"status": "updated"}
     with get_db() as conn:
         conn.execute("UPDATE scriptures SET is_verse_of_the_day = 0")
         res = conn.execute("UPDATE scriptures SET is_verse_of_the_day = 1 WHERE id = ?", (scripture_id,))
@@ -631,6 +815,12 @@ def delete_scripture(
     scripture_id: int,
     admin: dict = Depends(require_permission("scriptures", "delete")),
 ) -> dict[str, str]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            sb.table("scripture_verses").delete().eq("id", scripture_id).execute()
+            log_audit(admin["email"], admin["role"], "DELETE", "scripture", str(scripture_id), "Deleted verse")
+            return {"status": "deleted"}
     with get_db() as conn:
         conn.execute("DELETE FROM scriptures WHERE id = ?", (scripture_id,))
     log_audit(admin["email"], admin["role"], "DELETE", "scripture", str(scripture_id), "Deleted verse")
@@ -641,6 +831,17 @@ def delete_scripture(
 
 @app.get("/api/admin/home-config")
 def get_home_config(_: dict = Depends(require_permission("home", "view"))) -> dict[str, Any]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            sections = sb.table("home_sections").select("*").order("position").execute().data or []
+            banners = sb.table("home_banners").select("*").order("position").execute().data or []
+            msg_rows = sb.table("application_settings").select("value").eq("key", "daily_message").limit(1).execute().data or []
+            return {
+                "sections": sections,
+                "banners": banners,
+                "daily_message": msg_rows[0]["value"] if msg_rows else "",
+            }
     with get_db() as conn:
         sections = [dict(r) for r in conn.execute("SELECT * FROM home_sections ORDER BY position ASC").fetchall()]
         banners = [dict(r) for r in conn.execute("SELECT * FROM home_banners ORDER BY position ASC").fetchall()]
@@ -657,6 +858,15 @@ def update_home_sections(
     payload: HomeSectionsUpdatePayload,
     admin: dict = Depends(require_permission("home", "publish")),
 ) -> dict[str, str]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            for item in payload.sections:
+                sb.table("home_sections").update({"is_visible": item.is_visible, "position": item.position}).eq("id", item.id).execute()
+            if payload.daily_message is not None:
+                sb.table("application_settings").upsert({"key": "daily_message", "value": payload.daily_message}).execute()
+            log_audit(admin["email"], admin["role"], "PUBLISH", "home_config", "sections", "Updated home layout & daily message")
+            return {"status": "updated"}
     with get_db() as conn:
         for item in payload.sections:
             conn.execute(
@@ -677,6 +887,21 @@ def create_home_banner(
     payload: BannerPayload,
     admin: dict = Depends(require_permission("home", "create")),
 ) -> dict[str, Any]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            existing = sb.table("home_banners").select("position").order("position", desc=True).limit(1).execute().data or []
+            next_pos = (existing[0]["position"] + 1) if existing else 0
+            row = sb.table("home_banners").insert({
+                "title": payload.title,
+                "subtitle": payload.subtitle,
+                "arati_time": payload.arati_time,
+                "action_target": payload.action_target,
+                "is_active": payload.is_active,
+                "position": next_pos,
+            }).execute().data[0]
+            log_audit(admin["email"], admin["role"], "CREATE", "home_banner", str(row["id"]), f"Added banner {payload.title}")
+            return row
     with get_db() as conn:
         max_pos = conn.execute("SELECT COALESCE(MAX(position), -1) FROM home_banners").fetchone()[0]
         cur = conn.execute(
@@ -697,6 +922,12 @@ def delete_home_banner(
     banner_id: int,
     admin: dict = Depends(require_permission("home", "delete")),
 ) -> dict[str, str]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            sb.table("home_banners").delete().eq("id", banner_id).execute()
+            log_audit(admin["email"], admin["role"], "DELETE", "home_banner", str(banner_id), "Deleted banner")
+            return {"status": "deleted"}
     with get_db() as conn:
         conn.execute("DELETE FROM home_banners WHERE id = ?", (banner_id,))
     log_audit(admin["email"], admin["role"], "DELETE", "home_banner", str(banner_id), "Deleted banner")
@@ -707,6 +938,14 @@ def delete_home_banner(
 
 @app.get("/api/admin/events")
 def list_events(_: dict = Depends(require_permission("events", "view"))) -> list[dict[str, Any]]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            events = sb.table("events").select("*").order("event_date").execute().data or []
+            regs = sb.table("event_registrations").select("event_id").execute().data or []
+            for ev in events:
+                ev["participants_count"] = sum(1 for r in regs if r["event_id"] == ev["id"])
+            return events
     with get_db() as conn:
         rows = conn.execute(
             """
@@ -723,6 +962,22 @@ def create_event(
     payload: EventPayload,
     admin: dict = Depends(require_permission("events", "create")),
 ) -> dict[str, Any]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            row = sb.table("events").insert({
+                "title": payload.title,
+                "event_type": payload.event_type,
+                "event_date": payload.event_date,
+                "event_time": payload.event_time,
+                "location": payload.location,
+                "description": payload.description,
+                "registration_enabled": payload.registration_enabled,
+                "is_published": payload.is_published,
+            }).execute().data[0]
+            row["participants_count"] = 0
+            log_audit(admin["email"], admin["role"], "CREATE", "event", str(row["id"]), f"Created event {payload.title}")
+            return row
     with get_db() as conn:
         cur = conn.execute(
             """
@@ -753,6 +1008,12 @@ def delete_event(
     event_id: int,
     admin: dict = Depends(require_permission("events", "delete")),
 ) -> dict[str, str]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            sb.table("events").delete().eq("id", event_id).execute()
+            log_audit(admin["email"], admin["role"], "DELETE", "event", str(event_id), "Deleted event")
+            return {"status": "deleted"}
     with get_db() as conn:
         conn.execute("DELETE FROM events WHERE id = ?", (event_id,))
     log_audit(admin["email"], admin["role"], "DELETE", "event", str(event_id), "Deleted event")
@@ -764,6 +1025,10 @@ def list_event_participants(
     event_id: int,
     _: dict = Depends(require_permission("events", "view")),
 ) -> list[dict[str, Any]]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            return sb.table("event_registrations").select("*").eq("event_id", event_id).order("id", desc=True).execute().data or []
     with get_db() as conn:
         rows = conn.execute(
             "SELECT * FROM event_registrations WHERE event_id = ? ORDER BY id DESC",
@@ -778,6 +1043,14 @@ def toggle_attendance(
     payload: AttendancePayload,
     admin: dict = Depends(require_permission("events", "edit")),
 ) -> dict[str, Any]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            res = sb.table("event_registrations").update({"attended": payload.attended}).eq("id", reg_id).execute()
+            if not res.data:
+                raise HTTPException(status_code=404, detail="Registration not found")
+            log_audit(admin["email"], admin["role"], "ATTENDANCE", "event_reg", str(reg_id), f"Attended={payload.attended}")
+            return res.data[0]
     with get_db() as conn:
         conn.execute(
             "UPDATE event_registrations SET attended = ? WHERE id = ?",
@@ -795,6 +1068,18 @@ def get_event_qr(
     event_id: int,
     _: dict = Depends(require_permission("events", "view")),
 ) -> Response:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            rows = sb.table("events").select("id,title,event_date").eq("id", event_id).limit(1).execute().data or []
+            row = rows[0] if rows else None
+            if row is None:
+                raise HTTPException(status_code=404, detail="Event not found")
+            qr_data = f"brajdham://event/{row['id']}?title={row['title']}&date={row['event_date']}"
+            img = qrcode.make(qr_data)
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            return Response(content=buf.getvalue(), media_type="image/png")
     with get_db() as conn:
         row = conn.execute("SELECT id, title, event_date FROM events WHERE id = ?", (event_id,)).fetchone()
     if row is None:
@@ -834,6 +1119,11 @@ def export_event_participants_csv(
 
 @app.get("/api/admin/settings")
 def get_settings(_: dict = Depends(require_permission("settings", "view"))) -> dict[str, str]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            rows = sb.table("application_settings").select("key,value").execute().data or []
+            return {r["key"]: r["value"] for r in rows}
     with get_db() as conn:
         rows = conn.execute("SELECT key, value FROM app_settings").fetchall()
     return {r["key"]: r["value"] for r in rows}
@@ -844,6 +1134,14 @@ def update_settings(
     payload: SettingsUpdatePayload,
     admin: dict = Depends(require_permission("settings", "edit")),
 ) -> dict[str, str]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            for k, v in payload.settings.items():
+                sb.table("application_settings").upsert({"key": k, "value": str(v)}).execute()
+            rows = sb.table("application_settings").select("key,value").execute().data or []
+            log_audit(admin["email"], admin["role"], "UPDATE", "app_settings", "global", "Updated application settings")
+            return {r["key"]: r["value"] for r in rows}
     with get_db() as conn:
         for k, v in payload.settings.items():
             conn.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)", (k, str(v)))
@@ -917,12 +1215,26 @@ def mobile_sync() -> dict[str, Any]:
             verse_row = conn.execute(
                 "SELECT reference, sanskrit, transliteration, translation, purport, language FROM scriptures LIMIT 1"
             ).fetchone()
+        scriptures = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, scripture_type, reference, sanskrit, transliteration, translation, purport, language, is_verse_of_the_day FROM scriptures ORDER BY is_verse_of_the_day DESC, id DESC"
+            ).fetchall()
+        ]
         courses = [
             dict(r)
             for r in conn.execute(
                 "SELECT id, title, category, level, access_type, description FROM courses WHERE status = 'Published' ORDER BY id DESC"
             ).fetchall()
         ]
+        for c in courses:
+            c["lessons"] = [
+                dict(l)
+                for l in conn.execute(
+                    "SELECT id, course_id, title, description, media_type, media_url, duration_minutes, position FROM course_lessons WHERE course_id = ? ORDER BY position ASC",
+                    (c["id"],),
+                ).fetchall()
+            ]
         events = [
             dict(r)
             for r in conn.execute(
@@ -931,12 +1243,15 @@ def mobile_sync() -> dict[str, Any]:
         ]
 
     return {
+        "source": "local_sqlite",
         "app_settings": settings,
         "home_sections": sections,
         "banners": banners,
         "verse_of_the_day": dict(verse_row) if verse_row else None,
+        "scriptures": scriptures,
         "courses": courses,
         "events": events,
+        "announcements": [],
     }
 
 
