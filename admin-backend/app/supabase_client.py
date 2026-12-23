@@ -36,14 +36,14 @@ def get_supabase_admin():
 
 
 def create_supabase_auth_client():
-    """Returns a fresh uncached Supabase client for auth calls so the singleton admin client is never mutated."""
+    """Returns a fresh uncached Supabase client with implicit flow for stateless Vercel recovery/auth calls."""
     if not is_supabase_configured():
         return None
-    from supabase import create_client
+    from supabase import ClientOptions, create_client
 
     url = os.environ["SUPABASE_URL"].strip()
     key = os.getenv("SUPABASE_ANON_KEY", "").strip() or os.environ["SUPABASE_SERVICE_ROLE_KEY"].strip()
-    return create_client(url, key)
+    return create_client(url, key, options=ClientOptions(flow_type="implicit"))
 
 
 def fetch_supabase_mobile_sync() -> dict[str, Any] | None:

@@ -337,12 +337,22 @@ async function init() {
 
   // Check if opened via Supabase email recovery / invitation link
   const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+  const queryParams = new URLSearchParams(window.location.search);
+  const urlError = hashParams.get("error_description") || queryParams.get("error_description");
+  if (urlError) {
+    $("#login-error").textContent = urlError.replaceAll("+", " ");
+    $("#login-error").classList.remove("hidden");
+  }
   const hashToken = hashParams.get("access_token");
   const hashType = hashParams.get("type");
   if (hashToken && (hashType === "recovery" || hashType === "invite" || hashType === "magiclink")) {
     state.recoveryToken = hashToken;
     showAuthPanel("reset");
     return;
+  }
+  if (queryParams.get("code")) {
+    $("#login-error").textContent = "Please request a new 'Forgot / Set Password?' link so we can open the password setup form directly.";
+    $("#login-error").classList.remove("hidden");
   }
 
   if (state.token) {
