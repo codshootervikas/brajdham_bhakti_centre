@@ -195,6 +195,11 @@ class MobileLoginPayload(BaseModel):
     password: str
 
 
+class MobileCheckPayload(BaseModel):
+    mobile_number: str
+    exclude_user_id: str = ""
+
+
 class SettingsUpdatePayload(BaseModel):
     settings: dict[str, str]
 
@@ -1810,15 +1815,47 @@ def mobile_register_event(event_id: int, payload: MobileEventRegisterPayload) ->
     return {"registration_id": reg_id, "status": "registered"}
 
 
+def _normalize_mobile_10(mobile: str) -> str:
+    digits = "".join(ch for ch in (mobile or "") if ch.isdigit())
+    if len(digits) < 10 or len(digits) > 15:
+        return ""
+    return digits[-10:]
+
+
+def _find_profile_by_mobile(sb: Any, norm_10: str, exclude_user_id: str | None = None) -> dict[str, Any] | None:
+    if not norm_10:
+        return None
+    rows = sb.table("user_profiles").select("*").execute().data or []
+    for r in rows:
+        if exclude_user_id and str(r.get("id", "")) == str(exclude_user_id):
+            continue
+        if _normalize_mobile_10(str(r.get("mobile_number", ""))) == norm_10:
+            return r
+    return None
+
+
+@app.post("/api/mobile/check-mobile-available")
+def mobile_check_available(payload: MobileCheckPayload) -> dict[str, Any]:
+    norm_10 = _normalize_mobile_10(payload.mobile_number)
+    if not norm_10:
+        raise HTTPException(status_code=400, detail="Please enter a valid 10-digit mobile number.")
+    if not is_supabase_configured():
+        return {"available": True, "mobile_10": norm_10}
+    sb = get_supabase_admin()
+    if sb is None:
+        return {"available": True, "mobile_10": norm_10}
+    existing = _find_profile_by_mobile(sb, norm_10, exclude_user_id=payload.exclude_user_id.strip() or None)
+    return {"available": existing is None, "mobile_10": norm_10}
+
+
 @app.post("/api/mobile/login-with-mobile")
 def mobile_login_with_mobile(payload: MobileLoginPayload) -> dict[str, Any]:
-    digits = "".join(ch for ch in payload.mobile_number if ch.isdigit())
-    if len(digits) < 10 or len(digits) > 15:
+    norm_10 = _normalize_mobile_10(payload.mobile_number)
+    if not norm_10:
         raise HTTPException(status_code=400, detail="Please enter a valid mobile number.")
     if not payload.password:
         raise HTTPException(status_code=400, detail="Please enter your password.")
 
-    norm_10 = digits[-10:]
     if not is_supabase_configured():
         raise HTTPException(status_code=503, detail="Authentication service unavailable.")
 
@@ -1826,24 +1863,12 @@ def mobile_login_with_mobile(payload: MobileLoginPayload) -> dict[str, Any]:
     if sb is None:
         raise HTTPException(status_code=503, detail="Authentication service unavailable.")
 
-    rows = (
-        sb.table("user_profiles")
-        .select("*")
-        .eq("registration_completed", True)
-        .execute()
-        .data
-        or []
-    )
-    matched = next(
-        (
-            r
-            for r in rows
-            if "".join(ch for ch in str(r.get("mobile_number", "")) if ch.isdigit())[-10:] == norm_10
-        ),
-        None,
-    )
+    matched = _find_profile_by_mobile(sb, norm_10)
     if matched is None or not str(matched.get("email", "")).strip():
-        raise HTTPException(status_code=401, detail="Invalid mobile number or password.")
+        raise HTTPException(
+            status_code=404,
+            detail="No account found with this mobile number. Please register first.",
+        )
 
     if matched.get("status") == "suspended":
         raise HTTPException(status_code=403, detail="Your account has been suspended. Please contact temple admin.")
@@ -1942,6 +1967,16 @@ def web_register(payload: WebRegisterRequest) -> dict[str, Any]:
     if sb is None or auth_sb is None:
         raise HTTPException(status_code=503, detail="Authentication service unavailable.")
 
+    # Prevent duplicate accounts with the same normalized 10-digit mobile number
+    norm_10 = _normalize_mobile_10(payload.mobile_number)
+    if not norm_10:
+        raise HTTPException(status_code=400, detail="Please enter a valid mobile number (10 digits).")
+    if _find_profile_by_mobile(sb, norm_10) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="This mobile number is already registered with another account. Please sign in or use a different number.",
+        )
+
     try:
         created = sb.auth.admin.create_user(
             {
@@ -2025,25 +2060,40 @@ def web_login(payload: WebLoginRequest) -> dict[str, Any]:
 
     email_to_use = identifier.lower()
     if "@" not in identifier:
-        digits = "".join(ch for ch in identifier if ch.isdigit())
-        if len(digits) < 10 or len(digits) > 15:
+        norm_10 = _normalize_mobile_10(identifier)
+        if not norm_10:
             raise HTTPException(status_code=400, detail="Please enter a valid email address or mobile number.")
-        norm_10 = digits[-10:]
-        rows = sb.table("user_profiles").select("id,email,mobile_number,status").execute().data or []
-        matched = next(
-            (r for r in rows if "".join(ch for ch in str(r.get("mobile_number", "")) if ch.isdigit())[-10:] == norm_10),
-            None,
-        )
+        matched = _find_profile_by_mobile(sb, norm_10)
         if not matched or not matched.get("email"):
-            raise HTTPException(status_code=401, detail="Invalid mobile number or password.")
+            raise HTTPException(
+                status_code=404,
+                detail="No account found with this mobile number. Please register first.",
+            )
         if matched.get("status") == "suspended":
             raise HTTPException(status_code=403, detail="Your account is suspended. Please contact the temple admin.")
         email_to_use = matched["email"].strip().lower()
+    else:
+        existing_email = (
+            sb.table("user_profiles")
+            .select("id,email,status")
+            .ilike("email", email_to_use)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        if not existing_email:
+            raise HTTPException(
+                status_code=404,
+                detail="No account found with this email address. Please register first.",
+            )
+        if existing_email[0].get("status") == "suspended":
+            raise HTTPException(status_code=403, detail="Your account is suspended. Please contact the temple admin.")
 
     try:
         auth_res = auth_sb.auth.sign_in_with_password({"email": email_to_use, "password": payload.password})
     except Exception:
-        raise HTTPException(status_code=401, detail="Incorrect email/mobile or password. Please try again.")
+        raise HTTPException(status_code=401, detail="Incorrect password. Please try again.")
 
     if not auth_res or not auth_res.session or not auth_res.user:
         raise HTTPException(status_code=401, detail="Incorrect credentials. Please try again.")
@@ -2116,6 +2166,15 @@ def web_update_profile(
     }
     sb = get_supabase_admin()
     if sb is not None:
+        if payload.mobile_number.strip():
+            norm_10 = _normalize_mobile_10(payload.mobile_number)
+            if not norm_10:
+                raise HTTPException(status_code=400, detail="Please enter a valid 10-digit mobile number.")
+            if _find_profile_by_mobile(sb, norm_10, exclude_user_id=user_id) is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="This mobile number is already registered with another account.",
+                )
         sb.table("user_profiles").update(updates).eq("id", user_id).execute()
     return {"profile": {**profile, **updates}}
 

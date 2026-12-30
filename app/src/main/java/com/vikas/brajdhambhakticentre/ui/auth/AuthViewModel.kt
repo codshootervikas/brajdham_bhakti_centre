@@ -424,6 +424,17 @@ class AuthViewModel(
                     _uiState.value.devotee?.userId.orEmpty()
                 }
                 if (SupabaseClient.isConfigured && token.isNotBlank() && userId.isNotBlank()) {
+                    if (completedProfile.mobileNumber.isNotBlank()) {
+                        val available = RemoteSyncClient.checkMobileAvailable(
+                            mobileNumber = completedProfile.mobileNumber,
+                            excludeUserId = userId
+                        ).getOrNull()
+                        if (available == false) {
+                            throw IllegalStateException(
+                                "This mobile number is already registered with another account. Please sign in or use a different number."
+                            )
+                        }
+                    }
                     if (password.isNotBlank()) {
                         SupabaseClient.updatePassword(token, password).getOrThrow()
                     }

@@ -232,6 +232,33 @@ object RemoteSyncClient {
         }
     }
 
+    suspend fun checkMobileAvailable(
+        mobileNumber: String,
+        excludeUserId: String = ""
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        runCatching {
+            val conn = (URL("$baseUrl/api/mobile/check-mobile-available").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 5000
+                readTimeout = 5000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+            val payload = JSONObject().apply {
+                put("mobile_number", mobileNumber.trim())
+                put("exclude_user_id", excludeUserId.trim())
+            }
+            conn.outputStream.bufferedWriter().use { it.write(payload.toString()) }
+            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val json = if (text.isBlank()) JSONObject() else JSONObject(text)
+            if (conn.responseCode !in 200..299) {
+                throw IllegalStateException(json.optString("detail", "Could not validate mobile number."))
+            }
+            json.optBoolean("available", true)
+        }
+    }
+
     suspend fun loginWithMobile(
         mobileNumber: String,
         password: String

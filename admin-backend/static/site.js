@@ -827,7 +827,10 @@ function renderLoginPanel() {
       </label>
       <div id="wl-error" class="banner-error hidden"></div>
       <button type="submit" class="btn btn-primary btn-lg">Sign In</button>
-      <button type="button" class="btn btn-ghost btn-sm" onclick="setAuthTab('forgot')">Forgot Password? Reset via Email</button>
+      <div class="between">
+        <button type="button" class="btn btn-ghost btn-sm" onclick="setAuthTab('forgot')">Forgot Password?</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="setAuthTab('register')">New user? Register First</button>
+      </div>
     </form>
   `;
   wirePasswordToggles($("#auth-panel-body"));
