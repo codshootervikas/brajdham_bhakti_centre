@@ -199,6 +199,34 @@ class SettingsUpdatePayload(BaseModel):
     settings: dict[str, str]
 
 
+class WebRegisterRequest(BaseModel):
+    full_name: str
+    email: str
+    mobile_number: str
+    password: str
+    confirm_password: str = ""
+    city: str = ""
+    spiritual_name: str = ""
+    spiritual_journey: str = "New to spirituality"
+    daily_japa_rounds: str = "4 rounds"
+    preferred_language: str = "English"
+
+
+class WebLoginRequest(BaseModel):
+    identifier: str
+    password: str
+
+
+class WebProfileUpdateRequest(BaseModel):
+    full_name: str
+    mobile_number: str = ""
+    city: str = ""
+    spiritual_name: str = ""
+    spiritual_journey: str = "New to spirituality"
+    daily_japa_rounds: str = "4 rounds"
+    preferred_language: str = "English"
+
+
 # ---------- Admin Auth & RBAC ----------
 
 def _ensure_supabase_auth_admin(sb: Any, email: str, full_name: str) -> str | None:
@@ -367,7 +395,7 @@ def admin_forgot_password(payload: ForgotPasswordRequest, request: Request) -> d
 
     redirect_url = payload.redirect_to.strip()
     if not redirect_url:
-        redirect_url = str(request.base_url).rstrip("/") + "/"
+        redirect_url = str(request.base_url).rstrip("/") + "/admin"
 
     try:
         auth_sb.auth.reset_password_for_email(admin_row["email"], {"redirect_to": redirect_url})
@@ -554,7 +582,7 @@ def create_admin_account(
             .data
             or []
         )
-        redirect_url = payload.redirect_to.strip() or (str(request.base_url).rstrip("/") + "/")
+        redirect_url = payload.redirect_to.strip() or (str(request.base_url).rstrip("/") + "/admin")
         try:
             auth_sb = create_supabase_auth_client()
             if auth_sb is not None:
@@ -1736,6 +1764,7 @@ def mobile_sync() -> dict[str, Any]:
         "courses": courses,
         "events": events,
         "announcements": [],
+        "books": [],
     }
 
 
@@ -1819,8 +1848,12 @@ def mobile_login_with_mobile(payload: MobileLoginPayload) -> dict[str, Any]:
     if matched.get("status") == "suspended":
         raise HTTPException(status_code=403, detail="Your account has been suspended. Please contact temple admin.")
 
+    auth_sb = create_supabase_auth_client()
+    if auth_sb is None:
+        raise HTTPException(status_code=503, detail="Authentication service unavailable.")
+
     try:
-        auth_res = sb.auth.sign_in_with_password(
+        auth_res = auth_sb.auth.sign_in_with_password(
             {"email": matched["email"].strip(), "password": payload.password}
         )
     except Exception:
@@ -1850,7 +1883,328 @@ def mobile_delete_account(authorization: str | None = Header(default=None)) -> d
     return {"status": "deleted"}
 
 
-# ---------- Static Web Admin Panel Serving ----------
+# ---------- Public Devotee Website Auth & Event Registration ----------
+
+def _get_web_user_from_header(authorization: str | None) -> tuple[dict[str, Any], str]:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Please sign in to continue.")
+    token = authorization.removeprefix("Bearer ").strip()
+    if not is_supabase_configured():
+        raise HTTPException(status_code=503, detail="Supabase is not connected yet (Preview Mode).")
+    auth_sb = create_supabase_auth_client()
+    sb = get_supabase_admin()
+    if auth_sb is None or sb is None:
+        raise HTTPException(status_code=503, detail="Authentication service unavailable.")
+    try:
+        u_res = auth_sb.auth.get_user(token)
+        user = getattr(u_res, "user", None)
+    except Exception:
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+    if not user:
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+    rows = sb.table("user_profiles").select("*").eq("id", user.id).limit(1).execute().data or []
+    profile = rows[0] if rows else {"id": user.id, "email": user.email or "", "full_name": (user.user_metadata or {}).get("full_name", "Devotee")}
+    return profile, user.id
+
+
+@app.get("/api/web/status")
+def web_status() -> dict[str, Any]:
+    return {
+        "supabase_connected": is_supabase_configured(),
+        "mode": "live" if is_supabase_configured() else "preview",
+    }
+
+
+@app.post("/api/web/auth/register")
+def web_register(payload: WebRegisterRequest) -> dict[str, Any]:
+    full_name = payload.full_name.strip()
+    email = payload.email.strip().lower()
+    digits = "".join(ch for ch in payload.mobile_number if ch.isdigit())
+    if len(full_name) < 2:
+        raise HTTPException(status_code=400, detail="Please enter your full name.")
+    if not email or "@" not in email:
+        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+    if len(digits) < 10 or len(digits) > 15:
+        raise HTTPException(status_code=400, detail="Please enter a valid mobile number (10 digits).")
+    if len(payload.password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters long.")
+    if payload.confirm_password and payload.password != payload.confirm_password:
+        raise HTTPException(status_code=400, detail="Password and confirmation do not match.")
+
+    if not is_supabase_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Supabase is not connected yet. Please configure SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on Vercel.",
+        )
+
+    sb = get_supabase_admin()
+    auth_sb = create_supabase_auth_client()
+    if sb is None or auth_sb is None:
+        raise HTTPException(status_code=503, detail="Authentication service unavailable.")
+
+    try:
+        created = sb.auth.admin.create_user(
+            {
+                "email": email,
+                "password": payload.password,
+                "email_confirm": True,
+                "user_metadata": {"full_name": full_name},
+            }
+        )
+        user_id = created.user.id if created and created.user else None
+    except Exception as exc:
+        msg = str(exc)
+        if "already been registered" in msg.lower() or "already exists" in msg.lower():
+            raise HTTPException(status_code=409, detail="This email is already registered. Please sign in instead.")
+        raise HTTPException(status_code=400, detail=f"Could not create account: {msg}")
+
+    if not user_id:
+        raise HTTPException(status_code=500, detail="Could not create user account.")
+
+    profile_payload = {
+        "id": user_id,
+        "email": email,
+        "full_name": full_name,
+        "mobile_number": payload.mobile_number.strip(),
+        "mobile_verified": False,
+        "spiritual_name": payload.spiritual_name.strip(),
+        "city": payload.city.strip(),
+        "country": "India",
+        "spiritual_journey": payload.spiritual_journey or "New to spirituality",
+        "daily_japa_rounds": payload.daily_japa_rounds or "4 rounds",
+        "preferred_language": payload.preferred_language or "English",
+        "registration_completed": True,
+        "status": "active",
+    }
+    try:
+        sb.table("user_profiles").upsert(profile_payload).execute()
+    except Exception:
+        # Fallback with minimal core columns if optional columns differ
+        sb.table("user_profiles").upsert(
+            {
+                "id": user_id,
+                "email": email,
+                "full_name": full_name,
+                "mobile_number": payload.mobile_number.strip(),
+                "city": payload.city.strip(),
+                "spiritual_journey": payload.spiritual_journey or "New to spirituality",
+                "daily_japa_rounds": payload.daily_japa_rounds or "4 rounds",
+                "preferred_language": payload.preferred_language or "English",
+                "status": "active",
+            }
+        ).execute()
+
+    try:
+        session_res = auth_sb.auth.sign_in_with_password({"email": email, "password": payload.password})
+        return {
+            "access_token": session_res.session.access_token,
+            "refresh_token": session_res.session.refresh_token,
+            "profile": profile_payload,
+        }
+    except Exception:
+        return {"access_token": "", "refresh_token": "", "profile": profile_payload}
+
+
+@app.post("/api/web/auth/login")
+def web_login(payload: WebLoginRequest) -> dict[str, Any]:
+    identifier = payload.identifier.strip()
+    if not identifier:
+        raise HTTPException(status_code=400, detail="Please enter your email address or mobile number.")
+    if not payload.password:
+        raise HTTPException(status_code=400, detail="Please enter your password.")
+    if not is_supabase_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Supabase is not connected yet. Connect Supabase to sign in with a registered account.",
+        )
+
+    sb = get_supabase_admin()
+    auth_sb = create_supabase_auth_client()
+    if sb is None or auth_sb is None:
+        raise HTTPException(status_code=503, detail="Authentication service unavailable.")
+
+    email_to_use = identifier.lower()
+    if "@" not in identifier:
+        digits = "".join(ch for ch in identifier if ch.isdigit())
+        if len(digits) < 10 or len(digits) > 15:
+            raise HTTPException(status_code=400, detail="Please enter a valid email address or mobile number.")
+        norm_10 = digits[-10:]
+        rows = sb.table("user_profiles").select("id,email,mobile_number,status").execute().data or []
+        matched = next(
+            (r for r in rows if "".join(ch for ch in str(r.get("mobile_number", "")) if ch.isdigit())[-10:] == norm_10),
+            None,
+        )
+        if not matched or not matched.get("email"):
+            raise HTTPException(status_code=401, detail="Invalid mobile number or password.")
+        if matched.get("status") == "suspended":
+            raise HTTPException(status_code=403, detail="Your account is suspended. Please contact the temple admin.")
+        email_to_use = matched["email"].strip().lower()
+
+    try:
+        auth_res = auth_sb.auth.sign_in_with_password({"email": email_to_use, "password": payload.password})
+    except Exception:
+        raise HTTPException(status_code=401, detail="Incorrect email/mobile or password. Please try again.")
+
+    if not auth_res or not auth_res.session or not auth_res.user:
+        raise HTTPException(status_code=401, detail="Incorrect credentials. Please try again.")
+
+    rows = sb.table("user_profiles").select("*").eq("id", auth_res.user.id).limit(1).execute().data or []
+    profile = rows[0] if rows else {
+        "id": auth_res.user.id,
+        "email": auth_res.user.email or email_to_use,
+        "full_name": (auth_res.user.user_metadata or {}).get("full_name", "Devotee"),
+        "status": "active",
+    }
+    if profile.get("status") == "suspended":
+        raise HTTPException(status_code=403, detail="Your account is suspended. Please contact the temple admin.")
+
+    return {
+        "access_token": auth_res.session.access_token,
+        "refresh_token": auth_res.session.refresh_token,
+        "profile": profile,
+    }
+
+
+@app.post("/api/web/auth/refresh")
+def web_refresh(payload: RefreshRequest) -> dict[str, Any]:
+    if not payload.refresh_token.strip():
+        raise HTTPException(status_code=400, detail="Refresh token required.")
+    if not is_supabase_configured():
+        raise HTTPException(status_code=401, detail="Session refresh unavailable.")
+    auth_sb = create_supabase_auth_client()
+    sb = get_supabase_admin()
+    if auth_sb is None or sb is None:
+        raise HTTPException(status_code=503, detail="Authentication service unavailable.")
+    try:
+        res = auth_sb.auth.refresh_session(payload.refresh_token.strip())
+    except Exception:
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+    if not res or not res.session or not res.user:
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+    rows = sb.table("user_profiles").select("*").eq("id", res.user.id).limit(1).execute().data or []
+    profile = rows[0] if rows else {"id": res.user.id, "email": res.user.email or "", "full_name": "Devotee"}
+    return {
+        "access_token": res.session.access_token,
+        "refresh_token": res.session.refresh_token,
+        "profile": profile,
+    }
+
+
+@app.get("/api/web/auth/me")
+def web_me(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    profile, _ = _get_web_user_from_header(authorization)
+    return {"profile": profile}
+
+
+@app.put("/api/web/auth/profile")
+def web_update_profile(
+    payload: WebProfileUpdateRequest,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    profile, user_id = _get_web_user_from_header(authorization)
+    full_name = payload.full_name.strip()
+    if len(full_name) < 2:
+        raise HTTPException(status_code=400, detail="Full name is required.")
+    updates = {
+        "full_name": full_name,
+        "mobile_number": payload.mobile_number.strip(),
+        "city": payload.city.strip(),
+        "spiritual_name": payload.spiritual_name.strip(),
+        "spiritual_journey": payload.spiritual_journey,
+        "daily_japa_rounds": payload.daily_japa_rounds,
+        "preferred_language": payload.preferred_language,
+    }
+    sb = get_supabase_admin()
+    if sb is not None:
+        sb.table("user_profiles").update(updates).eq("id", user_id).execute()
+    return {"profile": {**profile, **updates}}
+
+
+@app.post("/api/web/auth/forgot-password")
+def web_forgot_password(payload: ForgotPasswordRequest, request: Request) -> dict[str, str]:
+    email = payload.email.strip().lower()
+    if not email or "@" not in email:
+        raise HTTPException(status_code=400, detail="Please enter a valid registered email address.")
+    if not is_supabase_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Email password reset requires Supabase to be connected.",
+        )
+    auth_sb = create_supabase_auth_client()
+    if auth_sb is None:
+        raise HTTPException(status_code=503, detail="Authentication service unavailable.")
+    redirect_url = payload.redirect_to.strip() or (str(request.base_url).rstrip("/") + "/")
+    try:
+        auth_sb.auth.reset_password_for_email(email, {"redirect_to": redirect_url})
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Could not send password reset email: {exc}")
+    return {
+        "status": "ok",
+        "message": "If an account exists for this email, a password reset link has been sent. Please check your inbox.",
+    }
+
+
+@app.post("/api/web/auth/reset-password")
+def web_reset_password(payload: ResetPasswordRequest) -> dict[str, str]:
+    if len(payload.new_password) < 8:
+        raise HTTPException(status_code=400, detail="New password must be at least 8 characters long.")
+    if not payload.access_token.strip():
+        raise HTTPException(status_code=400, detail="Invalid or expired password reset link.")
+    if not is_supabase_configured():
+        raise HTTPException(status_code=503, detail="Password reset requires Supabase to be connected.")
+    sb = get_supabase_admin()
+    auth_sb = create_supabase_auth_client()
+    if sb is None or auth_sb is None:
+        raise HTTPException(status_code=503, detail="Authentication service unavailable.")
+    try:
+        user_res = auth_sb.auth.get_user(payload.access_token.strip())
+        user = getattr(user_res, "user", None)
+    except Exception:
+        raise HTTPException(status_code=401, detail="Recovery link is invalid or expired. Please request a new one.")
+    if not user:
+        raise HTTPException(status_code=401, detail="Recovery link is invalid or expired.")
+    try:
+        sb.auth.admin.update_user_by_id(user.id, {"password": payload.new_password})
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Could not update password: {exc}")
+    return {"status": "password_updated", "message": "Password updated successfully! You can now sign in."}
+
+
+@app.post("/api/web/events/{event_id}/register")
+def web_register_event(event_id: int, payload: MobileEventRegisterPayload) -> dict[str, Any]:
+    name = payload.devotee_name.strip()
+    digits = "".join(ch for ch in payload.mobile_number if ch.isdigit())
+    if len(name) < 2:
+        raise HTTPException(status_code=400, detail="Please enter your full name.")
+    if len(digits) < 10:
+        raise HTTPException(status_code=400, detail="Please enter a valid mobile number.")
+
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            try:
+                res = (
+                    sb.table("event_registrations")
+                    .insert(
+                        {
+                            "event_id": event_id,
+                            "devotee_name": name,
+                            "mobile_number": payload.mobile_number.strip(),
+                            "attended": False,
+                        }
+                    )
+                    .execute()
+                    .data
+                    or []
+                )
+                return {"registration_id": res[0].get("id") if res else None, "status": "registered"}
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Could not register for event: {exc}")
+
+    return mobile_register_event(event_id, payload)
+
+
+# ---------- Static Web Site & Admin Panel Serving ----------
 
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -1858,6 +2212,18 @@ if STATIC_DIR.exists():
 
 @app.get("/")
 @app.get("/api/index")
+def serve_public_site() -> FileResponse:
+    site_path = STATIC_DIR / "site.html"
+    if site_path.exists():
+        return FileResponse(site_path)
+    index_path = STATIC_DIR / "index.html"
+    if not index_path.exists():
+        raise HTTPException(status_code=404, detail="Web UI not found")
+    return FileResponse(index_path)
+
+
+@app.get("/admin")
+@app.get("/admin/")
 def serve_admin_panel() -> FileResponse:
     index_path = STATIC_DIR / "index.html"
     if not index_path.exists():

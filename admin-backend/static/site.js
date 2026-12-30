@@ -1,0 +1,1080 @@
+const state = {
+  view: "home",
+  subId: null,
+  historyStack: [],
+  sync: null,
+  bannerIdx: 0,
+  bannerTimer: null,
+  scriptureFilter: "All",
+  scriptureSearch: "",
+  authTab: "login",
+  recoveryToken: "",
+  userToken: localStorage.getItem("brajdham_user_token") || "",
+  userRefreshToken: localStorage.getItem("brajdham_user_refresh_token") || "",
+  userProfile: null,
+  japa: JSON.parse(localStorage.getItem("brajdham_japa_state") || '{"beads":0,"rounds":0,"total":0}'),
+};
+
+const $ = (sel) => document.querySelector(sel);
+
+function esc(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function toast(msg) {
+  const el = $("#site-toast");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.add("hidden"), 3000);
+}
+
+function openModal(title, html) {
+  $("#site-modal-title").textContent = title;
+  $("#site-modal-body").innerHTML = html;
+  $("#site-modal-backdrop").classList.remove("hidden");
+}
+function closeModal() {
+  $("#site-modal-backdrop").classList.add("hidden");
+}
+
+function saveJapa() {
+  localStorage.setItem("brajdham_japa_state", JSON.stringify(state.japa));
+}
+
+function wirePasswordToggles(root = document) {
+  root.querySelectorAll("[data-toggle-pass]").forEach((btn) => {
+    if (btn._wired) return;
+    btn._wired = true;
+    btn.addEventListener("click", () => {
+      const inp = document.getElementById(btn.dataset.togglePass);
+      if (!inp) return;
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      btn.textContent = show ? "Hide" : "Show";
+    });
+  });
+}
+
+async function apiJson(path, options = {}, _retried = false) {
+  const headers = { ...(options.headers || {}) };
+  if (state.userToken && !options._noAuth) {
+    headers["Authorization"] = `Bearer ${state.userToken}`;
+  }
+  if (options.body && !(options.body instanceof FormData)) {
+    headers["Content-Type"] = "application/json";
+  }
+  const res = await fetch(path, { ...options, headers });
+  if (res.status === 401 && !options._noAuth && !_retried && state.userRefreshToken) {
+    const refreshed = await tryRefreshUserSession();
+    if (refreshed) return apiJson(path, options, true);
+  }
+  if (!res.ok) {
+    const raw = await res.text().catch(() => "");
+    let detail = "";
+    try {
+      const j = JSON.parse(raw);
+      detail = j.detail || j.message || "";
+    } catch {
+      detail = raw.slice(0, 180).trim();
+    }
+    throw new Error(detail || `Request failed (${res.status})`);
+  }
+  return res.json();
+}
+
+async function tryRefreshUserSession() {
+  try {
+    const res = await fetch("/api/web/auth/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: state.userRefreshToken }),
+    });
+    if (!res.ok) {
+      logoutUserLocal();
+      return false;
+    }
+    const data = await res.json();
+    state.userToken = data.access_token;
+    state.userRefreshToken = data.refresh_token || state.userRefreshToken;
+    state.userProfile = data.profile;
+    localStorage.setItem("brajdham_user_token", state.userToken);
+    localStorage.setItem("brajdham_user_refresh_token", state.userRefreshToken);
+    updateAuthHeader();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function logoutUserLocal() {
+  state.userToken = "";
+  state.userRefreshToken = "";
+  state.userProfile = null;
+  localStorage.removeItem("brajdham_user_token");
+  localStorage.removeItem("brajdham_user_refresh_token");
+  updateAuthHeader();
+}
+
+function updateAuthHeader() {
+  const btn = $("#auth-header-btn");
+  const mbLabel = $("#mb-account-label");
+  if (state.userProfile) {
+    const firstName = (state.userProfile.full_name || "Devotee").split(/\s+/)[0];
+    if (btn) btn.textContent = firstName;
+    if (mbLabel) mbLabel.textContent = firstName;
+  } else {
+    if (btn) btn.textContent = "Sign In";
+    if (mbLabel) mbLabel.textContent = "Account";
+  }
+}
+
+function applySettings() {
+  const s = state.sync?.app_settings || {};
+  const appName = s.app_name || "Brajdham Bhakti Centre";
+  document.title = `${appName} — Hare Krishna`;
+  $("#site-brand-name").textContent = appName;
+  $("#footer-brand-name").textContent = appName;
+  if (s.daily_message) $("#footer-daily-msg").textContent = s.daily_message;
+  if (s.contact_email) $("#footer-email").textContent = s.contact_email;
+  if (s.contact_phone) $("#footer-phone").textContent = s.contact_phone;
+  if (s.temple_address) $("#footer-address").textContent = s.temple_address;
+  if (s.morning_arati) $("#footer-morning-arati").textContent = s.morning_arati;
+  if (s.evening_arati) $("#footer-evening-arati").textContent = s.evening_arati;
+
+  const chip = $("#sync-status-chip");
+  const txt = $("#sync-status-text");
+  const isLive = state.sync?.source === "supabase";
+  chip.classList.toggle("live", isLive);
+  txt.textContent = isLive ? "Live • Supabase" : "Preview Mode";
+}
+
+async function fetchLiveData(showFeedback = false) {
+  try {
+    state.sync = await apiJson("/api/mobile/sync", { _noAuth: true });
+    applySettings();
+    if (showFeedback) toast("Content refreshed from backend");
+  } catch (err) {
+    toast("Could not refresh content: " + err.message);
+  }
+}
+
+function setActiveNav(view) {
+  const key = view === "course-detail" ? "courses" : view === "scripture-reader" ? "education" : view;
+  document.querySelectorAll("[data-nav]").forEach((el) => {
+    el.classList.toggle("active", el.dataset.nav === key);
+  });
+}
+
+function navigate(view, subId = null, push = true) {
+  clearInterval(state.bannerTimer);
+  if (push) {
+    state.historyStack.push({ view: state.view, subId: state.subId });
+    const hash = subId !== null ? `#${view}/${subId}` : `#${view}`;
+    history.pushState({ view, subId }, "", hash);
+  }
+  state.view = view;
+  state.subId = subId;
+  setActiveNav(view);
+  renderCurrentView();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function goBack() {
+  if (state.historyStack.length > 0) {
+    history.back();
+  } else {
+    navigate("home", null, false);
+  }
+}
+window.siteNavigate = navigate;
+window.siteGoBack = goBack;
+
+function backBar(label = "Back") {
+  return `
+    <div class="back-bar">
+      <button class="back-btn" type="button" onclick="siteGoBack()">
+        <svg viewBox="0 0 24 24" class="svg-icon" style="width:16px;height:16px"><path d="M19 12H5M12 19l-7-7 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>${esc(label)}</span>
+      </button>
+      <button class="btn btn-ghost btn-sm" type="button" onclick="siteRefreshContent()">Refresh Content</button>
+    </div>
+  `;
+}
+
+window.siteRefreshContent = async () => {
+  await fetchLiveData(true);
+  renderCurrentView();
+};
+
+function renderCurrentView() {
+  const main = $("#app-main");
+  if (!state.sync) {
+    main.innerHTML = `<div class="container loading-wrap"><div class="spinner"></div><p>Loading spiritual portal...</p></div>`;
+    return;
+  }
+  if (state.view === "home") renderHome();
+  else if (state.view === "courses") renderCourses();
+  else if (state.view === "course-detail") renderCourseDetail(state.subId);
+  else if (state.view === "education") renderEducation();
+  else if (state.view === "events") renderEvents();
+  else if (state.view === "japa") renderJapa();
+  else if (state.view === "account") renderAccount();
+  else renderHome();
+}
+
+// ---------- Home View ----------
+function renderHome() {
+  const d = state.sync;
+  const s = d.app_settings || {};
+  const banners = (d.banners && d.banners.length > 0)
+    ? d.banners
+    : [{
+        title: "Welcome to Brajdham Bhakti Centre",
+        subtitle: "Daily Darshan, Bhagavad-gita wisdom, kirtan, courses, and devotional community.",
+        arati_time: s.morning_arati ? `Morning Arati: ${s.morning_arati}` : "Mangala Arati: 4:30 AM",
+        image_url: "/static/darshan.jpg",
+        action_target: "COURSES",
+      }];
+  if (state.bannerIdx >= banners.length) state.bannerIdx = 0;
+  const votd = d.verse_of_the_day;
+  const courses = (d.courses || []).slice(0, 3);
+  const events = (d.events || []).slice(0, 3);
+  const announcements = (d.announcements || []).slice(0, 4);
+  const name = state.userProfile?.spiritual_name || state.userProfile?.full_name;
+
+  $("#app-main").innerHTML = `
+    <div class="container">
+      <div class="welcome-strip">
+        <div>
+          <h2 class="serif">${name ? `Hare Krishna, ${esc(name)}` : "Hare Krishna! Welcome to Brajdham"}</h2>
+          <p>${esc(s.daily_message || "Immerse yourself in Daily Darshan, Bhagavad Gita wisdom, and joyful bhakti.")}</p>
+        </div>
+        <div class="row">
+          <button class="btn btn-outline btn-sm" onclick="siteRefreshContent()">↻ Refresh</button>
+          <a href="/admin" class="btn btn-ghost btn-sm">Admin Dashboard</a>
+        </div>
+      </div>
+
+      <!-- Hero Darshan Carousel -->
+      <section class="hero-carousel" id="hero-carousel">
+        <img id="hero-img" src="${esc(banners[state.bannerIdx].image_url || "/static/darshan.jpg")}" onerror="this.src='/static/darshan.jpg'" alt="Sri Sri Radha Krishna Darshan" class="hero-bg" />
+        <div class="hero-overlay">
+          <span class="hero-pill" id="hero-pill">${esc(banners[state.bannerIdx].arati_time || "Daily Temple Darshan")}</span>
+          <h1 id="hero-title">${esc(banners[state.bannerIdx].title)}</h1>
+          <p id="hero-sub">${esc(banners[state.bannerIdx].subtitle)}</p>
+          <div class="row" style="margin-top:6px">
+            <button class="btn btn-primary" onclick="siteNavigate('courses')">Explore Courses</button>
+            <button class="btn btn-outline" style="color:#fff;border-color:rgba(255,255,255,0.45)" onclick="siteNavigate('japa')">Start Japa Counter</button>
+          </div>
+        </div>
+        ${banners.length > 1 ? `
+          <div class="hero-controls">
+            ${banners.map((_, idx) => `<button class="hero-dot ${idx === state.bannerIdx ? "active" : ""}" aria-label="Banner ${idx + 1}" onclick="setBanner(${idx})"></button>`).join("")}
+          </div>
+        ` : ""}
+      </section>
+
+      <!-- Verse of the Day -->
+      ${votd ? `
+        <section class="section-block">
+          <div class="section-head">
+            <div>
+              <h2>Verse of the Day</h2>
+              <p>Updated live from the Admin Dashboard</p>
+            </div>
+            <div class="row">
+              <button class="btn btn-outline btn-sm" onclick="copyVerse()">Copy Verse</button>
+              <button class="btn btn-ghost btn-sm" onclick="siteNavigate('education')">All Scriptures →</button>
+            </div>
+          </div>
+          <div class="verse-card">
+            <span class="badge gold">${esc(votd.scripture_type || "Bhagavad Gita")} • ${esc(votd.reference || "")}</span>
+            <div class="verse-sanskrit">${esc(votd.sanskrit || "")}</div>
+            <p class="verse-translit">${esc(votd.transliteration || "")}</p>
+            <p class="verse-translation">${esc(votd.translation || "")}</p>
+            ${votd.purport ? `<p class="verse-purport"><strong>Purport:</strong> ${esc(votd.purport)}</p>` : ""}
+          </div>
+        </section>
+      ` : ""}
+
+      <!-- Quick Access Spiritual Features -->
+      <section class="section-block">
+        <div class="section-head">
+          <div>
+            <h2>Spiritual Portals</h2>
+            <p>Everything for your daily sadhana &amp; study in one place</p>
+          </div>
+        </div>
+        <div class="quick-grid">
+          <button class="quick-tile" onclick="openScriptureFilter('Bhagavad Gita')">
+            <span class="tile-icon"><svg viewBox="0 0 24 24" class="svg-icon"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+            <strong>Bhagavad Gita</strong><small>Daily wisdom &amp; purport</small>
+          </button>
+          <button class="quick-tile" onclick="openScriptureFilter('Srimad Bhagavatam')">
+            <span class="tile-icon"><svg viewBox="0 0 24 24" class="svg-icon"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M14 2v6h6M8 13h8M8 17h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+            <strong>Srimad Bhagavatam</strong><small>Purana teachings</small>
+          </button>
+          <button class="quick-tile" onclick="siteNavigate('japa')">
+            <span class="tile-icon"><svg viewBox="0 0 24 24" class="svg-icon"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+            <strong>Japa Counter</strong><small>${state.japa.rounds} rounds completed</small>
+          </button>
+          <button class="quick-tile" onclick="siteNavigate('courses')">
+            <span class="tile-icon"><svg viewBox="0 0 24 24" class="svg-icon"><path d="M22 10L12 5 2 10l10 5 10-5z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M6 12v5c0 1.66 2.69 3 6 3s6-1.34 6-3v-5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+            <strong>Spiritual Courses</strong><small>${(d.courses || []).length} published courses</small>
+          </button>
+          <button class="quick-tile" onclick="siteNavigate('events')">
+            <span class="tile-icon"><svg viewBox="0 0 24 24" class="svg-icon"><rect x="3" y="4" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 2v4M8 2v4M3 10h18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+            <strong>Events &amp; Ekadashi</strong><small>${(d.events || []).length} upcoming programs</small>
+          </button>
+          <button class="quick-tile" onclick="siteNavigate('account')">
+            <span class="tile-icon"><svg viewBox="0 0 24 24" class="svg-icon"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+            <strong>Devotee Account</strong><small>${state.userProfile ? "Manage profile" : "Register / Sign In"}</small>
+          </button>
+        </div>
+      </section>
+
+      <!-- Featured Courses -->
+      <section class="section-block">
+        <div class="section-head">
+          <div><h2>Featured Courses</h2><p>Structured spiritual education for every stage</p></div>
+          <button class="btn btn-outline btn-sm" onclick="siteNavigate('courses')">View All →</button>
+        </div>
+        ${courses.length === 0 ? `<div class="card"><p style="margin:0;color:var(--muted)">No published courses yet. Add courses from the Admin Console.</p></div>` : `
+          <div class="grid-3">
+            ${courses.map(courseCardHtml).join("")}
+          </div>
+        `}
+      </section>
+
+      <!-- Upcoming Events & Ekadashi -->
+      <section class="section-block">
+        <div class="section-head">
+          <div><h2>Upcoming Events &amp; Ekadashi</h2><p>Join temple programs, festivals, and kirtan gatherings</p></div>
+          <button class="btn btn-outline btn-sm" onclick="siteNavigate('events')">View All →</button>
+        </div>
+        ${events.length === 0 ? `<div class="card"><p style="margin:0;color:var(--muted)">No upcoming events published yet.</p></div>` : `
+          <div class="grid-3">
+            ${events.map(eventCardHtml).join("")}
+          </div>
+        `}
+      </section>
+
+      <!-- Announcements -->
+      ${announcements.length > 0 ? `
+        <section class="section-block">
+          <div class="section-head"><div><h2>Latest Announcements</h2><p>Updates directly from the temple administration</p></div></div>
+          <div class="grid-2">
+            ${announcements.map((a) => `
+              <div class="card">
+                <div class="between" style="margin-bottom:6px">
+                  <span class="badge blue">${esc(a.tag || "Notice")}</span>
+                  <small style="color:var(--muted)">${esc(a.schedule || "")}</small>
+                </div>
+                <h3 style="margin:4px 0 6px">${esc(a.title)}</h3>
+                <p style="margin:0;font-size:0.88rem;color:var(--muted)">${esc(a.description || "")}</p>
+              </div>
+            `).join("")}
+          </div>
+        </section>
+      ` : ""}
+    </div>
+  `;
+
+  if (banners.length > 1) {
+    state.bannerTimer = setInterval(() => {
+      state.bannerIdx = (state.bannerIdx + 1) % banners.length;
+      updateBannerDom(banners[state.bannerIdx], state.bannerIdx);
+    }, 5500);
+  }
+}
+
+function updateBannerDom(b, idx) {
+  const img = $("#hero-img");
+  if (!img) return;
+  img.src = b.image_url || "/static/darshan.jpg";
+  $("#hero-pill").textContent = b.arati_time || "Daily Temple Darshan";
+  $("#hero-title").textContent = b.title;
+  $("#hero-sub").textContent = b.subtitle;
+  document.querySelectorAll(".hero-dot").forEach((dot, i) => dot.classList.toggle("active", i === idx));
+}
+
+window.setBanner = (idx) => {
+  const banners = state.sync?.banners || [];
+  if (!banners[idx]) return;
+  state.bannerIdx = idx;
+  updateBannerDom(banners[idx], idx);
+};
+
+window.copyVerse = () => {
+  const v = state.sync?.verse_of_the_day;
+  if (!v) return;
+  const text = `${v.scripture_type} ${v.reference}\n${v.sanskrit}\n${v.translation}`;
+  navigator.clipboard?.writeText(text).then(() => toast("Verse copied to clipboard")).catch(() => toast("Verse ready to share"));
+};
+
+window.openScriptureFilter = (filter) => {
+  state.scriptureFilter = filter;
+  navigate("education");
+};
+
+function courseCardHtml(c) {
+  const lessonCount = (c.lessons || []).length;
+  return `
+    <div class="card card-hover course-card" onclick="siteNavigate('course-detail', ${c.id})">
+      <div class="row">
+        <span class="badge">${esc(c.level || "Beginner")}</span>
+        <span class="badge gold">${esc(c.access_type || "Free")}</span>
+      </div>
+      <h3>${esc(c.title)}</h3>
+      <p>${esc(c.description || "Structured lessons with study notes and guidance.")}</p>
+      <div class="between">
+        <small style="color:var(--muted);font-weight:600">${lessonCount} ${lessonCount === 1 ? "Lesson" : "Lessons"}</small>
+        <span style="color:var(--primary);font-weight:700;font-size:0.84rem">Open Course →</span>
+      </div>
+    </div>
+  `;
+}
+
+function eventCardHtml(e) {
+  return `
+    <div class="card event-card">
+      <div class="between">
+        <span class="badge ${e.event_type === "Ekadashi" ? "gold" : "blue"}">${esc(e.event_type || "Program")}</span>
+        <small style="color:var(--muted);font-weight:600">${esc(e.event_date || "")}</small>
+      </div>
+      <h3>${esc(e.title)}</h3>
+      <div class="meta-line">${esc(e.event_time || "")} • ${esc(e.location || "Temple Hall")}</div>
+      <p>${esc(e.description || "")}</p>
+      ${e.registration_enabled ? `<button class="btn btn-primary btn-sm" onclick="openEventRegModal(${e.id}, '${esc(e.title).replaceAll("'", "\\'")}')">Register Now</button>` : `<span class="badge">Open Entry</span>`}
+    </div>
+  `;
+}
+
+// ---------- Courses Views ----------
+function renderCourses() {
+  const courses = state.sync?.courses || [];
+  $("#app-main").innerHTML = `
+    <div class="container">
+      ${backBar("Back to Home")}
+      <div class="section-head">
+        <div><h2>Spiritual Courses</h2><p>Guided education published from the Brajdham Admin Console</p></div>
+      </div>
+      ${courses.length === 0 ? `<div class="card"><p style="margin:0;color:var(--muted)">No courses published yet.</p></div>` : `
+        <div class="grid-3">${courses.map(courseCardHtml).join("")}</div>
+      `}
+    </div>
+  `;
+}
+
+function renderCourseDetail(courseId) {
+  const c = (state.sync?.courses || []).find((x) => String(x.id) === String(courseId));
+  if (!c) {
+    renderCourses();
+    return;
+  }
+  const lessons = c.lessons || [];
+  $("#app-main").innerHTML = `
+    <div class="container">
+      ${backBar("Back to Courses")}
+      <div class="card" style="margin-bottom:20px">
+        <div class="row" style="margin-bottom:10px">
+          <span class="badge">${esc(c.level || "Beginner")}</span>
+          <span class="badge gold">${esc(c.access_type || "Free")}</span>
+          <span class="badge success">${lessons.length} Lessons</span>
+        </div>
+        <h2 class="serif" style="margin:0 0 8px;font-size:2.1rem">${esc(c.title)}</h2>
+        <p style="margin:0;color:var(--muted)">${esc(c.description || "")}</p>
+      </div>
+      <h3 style="margin:0 0 12px">Course Curriculum</h3>
+      ${lessons.length === 0 ? `<div class="card"><p style="margin:0;color:var(--muted)">Lessons will appear here as soon as they are added in the Admin Console.</p></div>` : `
+        <div class="stack">
+          ${lessons.map((l, i) => `
+            <div class="card">
+              <div class="between">
+                <div>
+                  <span class="badge blue">Lesson ${i + 1} • ${esc(l.media_type || "Lesson")}</span>
+                  <h3 style="margin:6px 0 4px">${esc(l.title)}</h3>
+                  <p style="margin:0;color:var(--muted);font-size:0.88rem">${esc(l.description || "")}</p>
+                </div>
+                <div class="row">
+                  <small style="color:var(--muted)">${l.duration_minutes || 15} min</small>
+                  ${l.media_url ? `<a href="${esc(l.media_url)}" target="_blank" rel="noopener" class="btn btn-primary btn-sm">Open Media</a>` : ""}
+                  ${l.study_material_url ? `<a href="${esc(l.study_material_url)}" target="_blank" rel="noopener" class="btn btn-outline btn-sm">Study PDF</a>` : ""}
+                </div>
+              </div>
+            </div>
+          `).join("")}
+        </div>
+      `}
+    </div>
+  `;
+}
+
+// ---------- Education & Scriptures View ----------
+function renderEducation() {
+  const scriptures = state.sync?.scriptures || [];
+  const books = state.sync?.books || [];
+  const filtered = scriptures.filter((s) => {
+    const matchType = state.scriptureFilter === "All" || s.scripture_type === state.scriptureFilter;
+    const q = state.scriptureSearch.toLowerCase();
+    const matchQ = !q || [s.reference, s.translation, s.purport, s.sanskrit, s.transliteration].join(" ").toLowerCase().includes(q);
+    return matchType && matchQ;
+  });
+
+  $("#app-main").innerHTML = `
+    <div class="container">
+      ${backBar("Back to Home")}
+      <div class="section-head">
+        <div><h2>Education &amp; Scriptures</h2><p>Bhagavad Gita, Srimad Bhagavatam &amp; Digital Library</p></div>
+      </div>
+
+      <div class="card" style="margin-bottom:20px">
+        <div class="between">
+          <div class="row">
+            ${["All", "Bhagavad Gita", "Srimad Bhagavatam"].map((t) => `
+              <button class="btn btn-sm ${state.scriptureFilter === t ? "btn-primary" : "btn-outline"}" onclick="setScriptureFilter('${t}')">${t}</button>
+            `).join("")}
+          </div>
+          <input type="search" id="scripture-search" style="max-width:300px" value="${esc(state.scriptureSearch)}" placeholder="Search verses or translation..." />
+        </div>
+      </div>
+
+      <div class="stack" style="margin-bottom:32px">
+        ${filtered.length === 0 ? `<div class="card"><p style="margin:0;color:var(--muted)">No matching verses found.</p></div>` : filtered.map((v) => `
+          <div class="verse-card">
+            <div class="between">
+              <span class="badge gold">${esc(v.scripture_type)} • ${esc(v.reference)}</span>
+              ${v.is_verse_of_the_day ? `<span class="badge success">Verse of the Day</span>` : ""}
+            </div>
+            <div class="verse-sanskrit">${esc(v.sanskrit || "")}</div>
+            <p class="verse-translit">${esc(v.transliteration || "")}</p>
+            <p class="verse-translation">${esc(v.translation || "")}</p>
+            ${v.purport ? `<p class="verse-purport"><strong>Purport:</strong> ${esc(v.purport)}</p>` : ""}
+          </div>
+        `).join("")}
+      </div>
+
+      ${books.length > 0 ? `
+        <div class="section-head"><div><h2>Digital Library</h2><p>Authorized spiritual books &amp; study materials</p></div></div>
+        <div class="grid-3">
+          ${books.map((b) => `
+            <div class="card">
+              <span class="badge blue">${esc(b.category || "Book")}</span>
+              <h3 style="margin:8px 0 4px">${esc(b.title)}</h3>
+              <small style="color:var(--muted)">${esc(b.author || "")}</small>
+              <p style="font-size:0.86rem;color:var(--muted)">${esc(b.description || "")}</p>
+              ${b.file_url ? `<a href="${esc(b.file_url)}" target="_blank" rel="noopener" class="btn btn-outline btn-sm">Read / Download</a>` : ""}
+            </div>
+          `).join("")}
+        </div>
+      ` : ""}
+    </div>
+  `;
+
+  $("#scripture-search")?.addEventListener("input", (e) => {
+    state.scriptureSearch = e.target.value;
+    renderEducation();
+  });
+}
+
+window.setScriptureFilter = (f) => {
+  state.scriptureFilter = f;
+  renderEducation();
+};
+
+// ---------- Events View & Registration ----------
+function renderEvents() {
+  const events = state.sync?.events || [];
+  $("#app-main").innerHTML = `
+    <div class="container">
+      ${backBar("Back to Home")}
+      <div class="section-head">
+        <div><h2>Events &amp; Ekadashi Calendar</h2><p>Register for upcoming temple festivals, kirtans &amp; Ekadashi vrat reminders</p></div>
+      </div>
+      ${events.length === 0 ? `<div class="card"><p style="margin:0;color:var(--muted)">No events published yet.</p></div>` : `
+        <div class="grid-3">${events.map(eventCardHtml).join("")}</div>
+      `}
+    </div>
+  `;
+}
+
+window.openEventRegModal = (eventId, title) => {
+  const p = state.userProfile || {};
+  openModal(`Register: ${title}`, `
+    <form id="event-reg-form" class="stack">
+      <label><span>Full Name *</span><input name="devotee_name" value="${esc(p.full_name || "")}" required /></label>
+      <label><span>Mobile Number (for contact only, no SMS OTP) *</span><input name="mobile_number" value="${esc(p.mobile_number || "")}" required placeholder="10-digit mobile number" /></label>
+      <div id="event-reg-err" class="banner-error hidden"></div>
+      <button type="submit" class="btn btn-primary">Confirm Registration</button>
+    </form>
+  `);
+  $("#event-reg-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("#event-reg-err");
+    errEl.classList.add("hidden");
+    const fd = new FormData(e.target);
+    try {
+      await apiJson(`/api/web/events/${eventId}/register`, {
+        method: "POST",
+        _noAuth: true,
+        body: JSON.stringify(Object.fromEntries(fd.entries())),
+      });
+      closeModal();
+      toast("Hare Krishna! You are registered for this event.");
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  });
+};
+
+// ---------- Interactive Japa Counter ----------
+function renderJapa() {
+  $("#app-main").innerHTML = `
+    <div class="container">
+      ${backBar("Back to Home")}
+      <div class="japa-stage">
+        <span class="badge gold">Daily Sadhana • Maha-Mantra</span>
+        <p class="mantra-text">Hare Krishna Hare Krishna • Krishna Krishna Hare Hare<br/>Hare Rama Hare Rama • Rama Rama Hare Hare</p>
+        <button id="japa-bead-btn" class="bead-button" type="button">
+          <span id="japa-bead-num">${state.japa.beads}</span>
+          <small>/ 108 Beads</small>
+        </button>
+        <div class="row" style="justify-content:center;margin-bottom:18px">
+          <span class="badge success" style="font-size:0.88rem;padding:6px 14px">Rounds Today: <strong id="japa-rounds-num">${state.japa.rounds}</strong></span>
+          <span class="badge blue" style="font-size:0.88rem;padding:6px 14px">Total Beads: <strong id="japa-total-num">${state.japa.total}</strong></span>
+        </div>
+        <div class="row" style="justify-content:center">
+          <button class="btn btn-outline btn-sm" id="japa-reset-bead">Reset Round</button>
+          <button class="btn btn-ghost btn-sm" id="japa-reset-all">Reset All</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  $("#japa-bead-btn").addEventListener("click", () => {
+    state.japa.beads += 1;
+    state.japa.total += 1;
+    if (state.japa.beads >= 108) {
+      state.japa.beads = 0;
+      state.japa.rounds += 1;
+      toast(`Jaya! Round ${state.japa.rounds} completed!`);
+    }
+    saveJapa();
+    $("#japa-bead-num").textContent = state.japa.beads;
+    $("#japa-rounds-num").textContent = state.japa.rounds;
+    $("#japa-total-num").textContent = state.japa.total;
+  });
+  $("#japa-reset-bead").addEventListener("click", () => {
+    state.japa.beads = 0;
+    saveJapa();
+    $("#japa-bead-num").textContent = 0;
+  });
+  $("#japa-reset-all").addEventListener("click", () => {
+    if (!confirm("Reset all Japa counts?")) return;
+    state.japa = { beads: 0, rounds: 0, total: 0 };
+    saveJapa();
+    renderJapa();
+  });
+}
+
+// ---------- User Account / Auth (No SMS Verification) ----------
+function renderAccount() {
+  if (state.recoveryToken) {
+    renderResetPasswordForm();
+    return;
+  }
+  if (state.userProfile) {
+    renderUserProfileView();
+    return;
+  }
+  const isLive = state.sync?.source === "supabase";
+  $("#app-main").innerHTML = `
+    <div class="container">
+      ${backBar("Back to Home")}
+      <div class="card auth-card">
+        <div style="text-align:center;margin-bottom:16px">
+          <img src="/static/logo.png" alt="Brajdham" class="brand-logo" style="width:58px;height:58px;margin-bottom:8px" />
+          <h2 class="serif" style="margin:0;font-size:1.9rem">Hare Krishna</h2>
+          <p style="margin:2px 0 0;color:var(--muted);font-size:0.88rem">Register, sign in, or reset your password via email (no SMS OTP required)</p>
+        </div>
+        ${!isLive ? `<div class="banner-note" style="margin-bottom:14px">Running in <strong>Preview Mode</strong>. Connect Supabase on Vercel to enable real user registration, login, and email password reset.</div>` : ""}
+        <div class="tab-row">
+          <button class="tab-btn ${state.authTab === "login" ? "active" : ""}" onclick="setAuthTab('login')">Sign In</button>
+          <button class="tab-btn ${state.authTab === "register" ? "active" : ""}" onclick="setAuthTab('register')">Register</button>
+          <button class="tab-btn ${state.authTab === "forgot" ? "active" : ""}" onclick="setAuthTab('forgot')">Reset Password</button>
+        </div>
+        <div id="auth-panel-body"></div>
+      </div>
+    </div>
+  `;
+
+  if (state.authTab === "login") renderLoginPanel();
+  else if (state.authTab === "register") renderRegisterPanel();
+  else renderForgotPanel();
+}
+
+window.setAuthTab = (tab) => {
+  state.authTab = tab;
+  renderAccount();
+};
+
+function renderLoginPanel() {
+  $("#auth-panel-body").innerHTML = `
+    <form id="web-login-form" class="stack">
+      <label><span>Email Address or Mobile Number *</span><input name="identifier" required placeholder="you@example.com or 10-digit mobile" /></label>
+      <label>
+        <span>Password *</span>
+        <div class="input-with-action">
+          <input type="password" id="wl-pass" name="password" required placeholder="Enter your password" />
+          <button type="button" class="input-action-btn" data-toggle-pass="wl-pass">Show</button>
+        </div>
+      </label>
+      <div id="wl-error" class="banner-error hidden"></div>
+      <button type="submit" class="btn btn-primary btn-lg">Sign In</button>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="setAuthTab('forgot')">Forgot Password? Reset via Email</button>
+    </form>
+  `;
+  wirePasswordToggles($("#auth-panel-body"));
+  $("#web-login-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("#wl-error");
+    errEl.classList.add("hidden");
+    const fd = new FormData(e.target);
+    try {
+      const data = await apiJson("/api/web/auth/login", {
+        method: "POST",
+        _noAuth: true,
+        body: JSON.stringify(Object.fromEntries(fd.entries())),
+      });
+      state.userToken = data.access_token;
+      state.userRefreshToken = data.refresh_token || "";
+      state.userProfile = data.profile;
+      localStorage.setItem("brajdham_user_token", state.userToken);
+      if (state.userRefreshToken) localStorage.setItem("brajdham_user_refresh_token", state.userRefreshToken);
+      updateAuthHeader();
+      toast(`Hare Krishna, ${state.userProfile.full_name}!`);
+      navigate("home");
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  });
+}
+
+function renderRegisterPanel() {
+  $("#auth-panel-body").innerHTML = `
+    <form id="web-reg-form" class="stack">
+      <label><span>Full Name *</span><input name="full_name" required placeholder="Your full name" /></label>
+      <label><span>Email Address *</span><input type="email" name="email" required placeholder="you@example.com" /></label>
+      <label><span>Mobile Number (Contact only, no SMS OTP) *</span><input name="mobile_number" required placeholder="10-digit mobile number" /></label>
+      <div class="grid-2">
+        <label><span>City</span><input name="city" placeholder="Vrindavan" /></label>
+        <label><span>Spiritual Name (Optional)</span><input name="spiritual_name" placeholder="Optional" /></label>
+      </div>
+      <div class="grid-2">
+        <label><span>Spiritual Journey</span>
+          <select name="spiritual_journey">
+            <option>New to spirituality</option>
+            <option>Interested in Krishna consciousness</option>
+            <option>Practising devotee</option>
+            <option>Initiated devotee</option>
+          </select>
+        </label>
+        <label><span>Daily Japa Rounds</span>
+          <select name="daily_japa_rounds">
+            <option>1 – 2 rounds</option>
+            <option selected>4 rounds</option>
+            <option>8 rounds</option>
+            <option>16 rounds</option>
+          </select>
+        </label>
+      </div>
+      <label><span>Preferred Language</span>
+        <select name="preferred_language">
+          <option>English</option>
+          <option>Hindi (हिन्दी)</option>
+          <option>Gujarati (ગુજરાતી)</option>
+          <option>Bengali (বাংলা)</option>
+        </select>
+      </label>
+      <div class="grid-2">
+        <label>
+          <span>Create Password *</span>
+          <div class="input-with-action">
+            <input type="password" id="wr-pass" name="password" minlength="8" required placeholder="Min 8 characters" />
+            <button type="button" class="input-action-btn" data-toggle-pass="wr-pass">Show</button>
+          </div>
+        </label>
+        <label>
+          <span>Confirm Password *</span>
+          <div class="input-with-action">
+            <input type="password" id="wr-confirm" name="confirm_password" minlength="8" required placeholder="Re-enter password" />
+            <button type="button" class="input-action-btn" data-toggle-pass="wr-confirm">Show</button>
+          </div>
+        </label>
+      </div>
+      <div id="wr-error" class="banner-error hidden"></div>
+      <button type="submit" class="btn btn-primary btn-lg">Complete Registration</button>
+    </form>
+  `;
+  wirePasswordToggles($("#auth-panel-body"));
+  $("#web-reg-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("#wr-error");
+    errEl.classList.add("hidden");
+    const fd = new FormData(e.target);
+    const body = Object.fromEntries(fd.entries());
+    if (body.password !== body.confirm_password) {
+      errEl.textContent = "Passwords do not match.";
+      errEl.classList.remove("hidden");
+      return;
+    }
+    try {
+      const data = await apiJson("/api/web/auth/register", {
+        method: "POST",
+        _noAuth: true,
+        body: JSON.stringify(body),
+      });
+      state.userToken = data.access_token || "";
+      state.userRefreshToken = data.refresh_token || "";
+      state.userProfile = data.profile;
+      if (state.userToken) localStorage.setItem("brajdham_user_token", state.userToken);
+      if (state.userRefreshToken) localStorage.setItem("brajdham_user_refresh_token", state.userRefreshToken);
+      updateAuthHeader();
+      toast("Hare Krishna! Registration complete.");
+      navigate("home");
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  });
+}
+
+function renderForgotPanel() {
+  $("#auth-panel-body").innerHTML = `
+    <form id="web-forgot-form" class="stack">
+      <p style="margin:0;color:var(--muted);font-size:0.88rem">Enter your registered email address and we will send a secure password reset link (no SMS needed).</p>
+      <label><span>Registered Email Address *</span><input type="email" name="email" required placeholder="you@example.com" /></label>
+      <div id="wf-error" class="banner-error hidden"></div>
+      <div id="wf-ok" class="banner-info hidden"></div>
+      <button type="submit" class="btn btn-primary btn-lg">Send Password Reset Link</button>
+    </form>
+  `;
+  $("#web-forgot-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("#wf-error");
+    const okEl = $("#wf-ok");
+    errEl.classList.add("hidden");
+    okEl.classList.add("hidden");
+    const fd = new FormData(e.target);
+    try {
+      const res = await apiJson("/api/web/auth/forgot-password", {
+        method: "POST",
+        _noAuth: true,
+        body: JSON.stringify({ email: fd.get("email"), redirect_to: window.location.origin + "/" }),
+      });
+      okEl.textContent = res.message;
+      okEl.classList.remove("hidden");
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  });
+}
+
+function renderResetPasswordForm() {
+  $("#app-main").innerHTML = `
+    <div class="container">
+      <div class="card auth-card">
+        <h2 class="serif" style="margin:0 0 6px;font-size:1.9rem">Create New Password</h2>
+        <p style="margin:0 0 16px;color:var(--muted);font-size:0.88rem">Set a strong password (minimum 8 characters) for your Brajdham account.</p>
+        <form id="web-reset-form" class="stack">
+          <label>
+            <span>New Password</span>
+            <div class="input-with-action">
+              <input type="password" id="wres-pass" minlength="8" required />
+              <button type="button" class="input-action-btn" data-toggle-pass="wres-pass">Show</button>
+            </div>
+          </label>
+          <label>
+            <span>Confirm New Password</span>
+            <div class="input-with-action">
+              <input type="password" id="wres-confirm" minlength="8" required />
+              <button type="button" class="input-action-btn" data-toggle-pass="wres-confirm">Show</button>
+            </div>
+          </label>
+          <div id="wres-error" class="banner-error hidden"></div>
+          <div id="wres-ok" class="banner-info hidden"></div>
+          <button type="submit" class="btn btn-primary btn-lg">Save New Password</button>
+        </form>
+      </div>
+    </div>
+  `;
+  wirePasswordToggles($("#app-main"));
+  $("#web-reset-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("#wres-error");
+    const okEl = $("#wres-ok");
+    errEl.classList.add("hidden");
+    okEl.classList.add("hidden");
+    const p1 = $("#wres-pass").value;
+    const p2 = $("#wres-confirm").value;
+    if (p1 !== p2) {
+      errEl.textContent = "Passwords do not match.";
+      errEl.classList.remove("hidden");
+      return;
+    }
+    try {
+      const res = await apiJson("/api/web/auth/reset-password", {
+        method: "POST",
+        _noAuth: true,
+        body: JSON.stringify({ access_token: state.recoveryToken, new_password: p1 }),
+      });
+      okEl.textContent = res.message;
+      okEl.classList.remove("hidden");
+      state.recoveryToken = "";
+      history.replaceState(null, "", window.location.pathname);
+      setTimeout(() => { state.authTab = "login"; renderAccount(); }, 1600);
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  });
+}
+
+function renderUserProfileView() {
+  const p = state.userProfile || {};
+  $("#app-main").innerHTML = `
+    <div class="container">
+      ${backBar("Back to Home")}
+      <div class="card auth-card">
+        <div class="between" style="margin-bottom:16px">
+          <div>
+            <h2 class="serif" style="margin:0;font-size:1.9rem">${esc(p.full_name || "Devotee")}</h2>
+            <p style="margin:2px 0 0;color:var(--muted);font-size:0.86rem">${esc(p.email || "")}</p>
+          </div>
+          <span class="badge success">${esc(p.status || "active")}</span>
+        </div>
+        <form id="web-prof-form" class="stack">
+          <label><span>Full Name</span><input name="full_name" value="${esc(p.full_name || "")}" required /></label>
+          <div class="grid-2">
+            <label><span>Mobile Number</span><input name="mobile_number" value="${esc(p.mobile_number || "")}" /></label>
+            <label><span>City</span><input name="city" value="${esc(p.city || "")}" /></label>
+          </div>
+          <label><span>Spiritual Name</span><input name="spiritual_name" value="${esc(p.spiritual_name || "")}" /></label>
+          <div class="grid-2">
+            <label><span>Spiritual Journey</span><input name="spiritual_journey" value="${esc(p.spiritual_journey || "New to spirituality")}" /></label>
+            <label><span>Daily Japa Rounds</span><input name="daily_japa_rounds" value="${esc(p.daily_japa_rounds || "4 rounds")}" /></label>
+          </div>
+          <label><span>Preferred Language</span><input name="preferred_language" value="${esc(p.preferred_language || "English")}" /></label>
+          <div class="row">
+            <button type="submit" class="btn btn-primary">Save Changes</button>
+            <button type="button" class="btn btn-outline" id="web-logout-btn">Sign Out</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+  $("#web-prof-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      const res = await apiJson("/api/web/auth/profile", {
+        method: "PUT",
+        body: JSON.stringify(Object.fromEntries(fd.entries())),
+      });
+      state.userProfile = res.profile;
+      updateAuthHeader();
+      toast("Profile updated successfully");
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+  $("#web-logout-btn").addEventListener("click", () => {
+    logoutUserLocal();
+    toast("Signed out");
+    navigate("home");
+  });
+}
+
+// ---------- Boot ----------
+async function boot() {
+  const savedTheme = localStorage.getItem("brajdham_site_theme") || "light";
+  document.documentElement.setAttribute("data-theme", savedTheme);
+
+  $("#theme-toggle").addEventListener("click", () => {
+    const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    localStorage.setItem("brajdham_site_theme", next);
+  });
+
+  $("#site-modal-close").addEventListener("click", closeModal);
+  $("#site-modal-backdrop").addEventListener("click", (e) => {
+    if (e.target.id === "site-modal-backdrop") closeModal();
+  });
+
+  document.querySelectorAll("[data-nav]").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      e.preventDefault();
+      navigate(el.dataset.nav);
+    });
+  });
+
+  window.addEventListener("popstate", (e) => {
+    clearInterval(state.bannerTimer);
+    if (e.state && e.state.view) {
+      state.view = e.state.view;
+      state.subId = e.state.subId || null;
+    } else {
+      const parts = window.location.hash.replace(/^#/, "").split("/");
+      state.view = parts[0] || "home";
+      state.subId = parts[1] || null;
+    }
+    state.historyStack.pop();
+    setActiveNav(state.view);
+    renderCurrentView();
+  });
+
+  // Restore session if token exists
+  if (state.userToken) {
+    try {
+      const me = await apiJson("/api/web/auth/me");
+      state.userProfile = me.profile;
+      updateAuthHeader();
+    } catch {
+      logoutUserLocal();
+    }
+  }
+
+  await fetchLiveData(false);
+
+  // Check if opened via Supabase email password reset link
+  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+  const hashToken = hashParams.get("access_token");
+  const hashType = hashParams.get("type");
+  if (hashToken && (hashType === "recovery" || hashType === "invite" || hashType === "magiclink")) {
+    state.recoveryToken = hashToken;
+    state.view = "account";
+    setActiveNav("account");
+    renderCurrentView();
+    return;
+  }
+
+  const parts = window.location.hash.replace(/^#/, "").split("/");
+  const validViews = ["home", "courses", "course-detail", "education", "events", "japa", "account"];
+  if (parts[0] && validViews.includes(parts[0])) {
+    state.view = parts[0];
+    state.subId = parts[1] || null;
+  }
+  history.replaceState({ view: state.view, subId: state.subId }, "", window.location.hash || "#home");
+  setActiveNav(state.view);
+  renderCurrentView();
+}
+
+boot();

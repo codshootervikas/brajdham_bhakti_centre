@@ -257,7 +257,7 @@ async function init() {
         _skipAuthRefresh: true,
         body: JSON.stringify({
           email: $("#forgot-email").value.trim(),
-          redirect_to: window.location.origin + "/",
+          redirect_to: window.location.origin + "/admin",
         }),
       });
       msgEl.textContent = res.message;
@@ -560,7 +560,7 @@ async function openManageAdminsModal() {
             method: "POST",
             body: JSON.stringify({
               ...Object.fromEntries(fd.entries()),
-              redirect_to: window.location.origin + "/",
+              redirect_to: window.location.origin + "/admin",
             }),
           });
           showToast("Admin created & password setup link sent");
@@ -610,6 +610,7 @@ async function renderDashboard() {
         <p>Hare Krishna! Real-time Brajdham Bhakti Centre overview (${escapeHtml(state.admin?.role || "")})</p>
       </div>
       <div class="row">
+        <a href="/" target="_blank" rel="noopener" class="btn btn-outline btn-sm" style="text-decoration:none">View Live Site ↗</a>
         <button class="btn btn-primary btn-sm" onclick="switchSection('users')">+ Manage Devotees</button>
         <button class="btn btn-secondary btn-sm" onclick="switchSection('courses')">+ Add Course</button>
         <button class="btn btn-outline btn-sm" onclick="switchSection('events')">+ Create Event</button>

@@ -31,12 +31,41 @@ def run_tests() -> None:
     with TestClient(app) as client:
         _seed_test_admins()
 
-        # 1. Serve Admin Panel HTML without hardcoded demo credentials
-        res = client.get("/")
+        # 1. Serve Public User-Facing Website at / and Admin Panel at /admin
+        site_res = client.get("/")
+        assert site_res.status_code == 200
+        assert "Brajdham Bhakti Centre" in site_res.text
+        assert "site.js" in site_res.text
+        assert "/admin" in site_res.text
+
+        res = client.get("/admin")
         assert res.status_code == 200
         assert "Brajdham Bhakti Centre" in res.text
         assert "HareKrishna@108" not in res.text
         assert "admin@brajdham.org" not in res.text
+
+        web_status = client.get("/api/web/status")
+        assert web_status.status_code == 200
+        assert "mode" in web_status.json()
+
+        bad_web_reg = client.post(
+            "/api/web/events/1/register",
+            json={"devotee_name": "Test Devotee", "mobile_number": "123"},
+        )
+        assert bad_web_reg.status_code == 400
+
+        ok_web_reg = client.post(
+            "/api/web/events/1/register",
+            json={"devotee_name": "Radha Devotee", "mobile_number": "9876543210"},
+        )
+        assert ok_web_reg.status_code == 200
+        assert ok_web_reg.json()["status"] == "registered"
+
+        bad_web_login = client.post(
+            "/api/web/auth/login",
+            json={"identifier": "", "password": "Password123"},
+        )
+        assert bad_web_login.status_code == 400
 
         # 2. Super Admin Login
         login = client.post(

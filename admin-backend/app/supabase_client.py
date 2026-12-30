@@ -46,62 +46,83 @@ def create_supabase_auth_client():
     return create_client(url, key, options=ClientOptions(flow_type="implicit"))
 
 
+def _safe_query(fn, default):
+    try:
+        res = fn()
+        return res if res is not None else default
+    except Exception:
+        return default
+
+
 def fetch_supabase_mobile_sync() -> dict[str, Any] | None:
     client = get_supabase_admin()
     if client is None:
         return None
 
-    settings_rows = client.table("application_settings").select("key,value").execute().data or []
+    settings_rows = _safe_query(
+        lambda: client.table("application_settings").select("key,value").execute().data,
+        [],
+    )
     settings = {row["key"]: row["value"] for row in settings_rows}
 
-    sections = (
-        client.table("home_sections")
-        .select("section_key,title,subtitle,is_visible,position")
-        .eq("is_visible", True)
-        .order("position")
-        .execute()
-        .data
-        or []
-    )
-    banners = (
-        client.table("home_banners")
-        .select("id,title,subtitle,arati_time,image_url,action_target")
-        .eq("is_active", True)
-        .order("position")
-        .execute()
-        .data
-        or []
-    )
-    scriptures = (
-        client.table("scripture_verses")
-        .select("id,scripture_type,reference,sanskrit,transliteration,translation,purport,language,is_verse_of_the_day")
-        .order("is_verse_of_the_day", desc=True)
-        .order("id", desc=True)
-        .execute()
-        .data
-        or []
-    )
-    votd = next((s for s in scriptures if s.get("is_verse_of_the_day")), scriptures[0] if scriptures else None)
-
-    courses = (
-        client.table("courses")
-        .select("id,title,level,access_type,description,thumbnail_url,category_id")
-        .eq("status", "Published")
-        .order("id", desc=True)
-        .execute()
-        .data
-        or []
-    )
-    if courses:
-        course_ids = [c["id"] for c in courses]
-        lessons = (
-            client.table("course_lessons")
-            .select("id,course_id,title,description,media_type,media_url,study_material_url,duration_minutes,position")
-            .in_("course_id", course_ids)
+    sections = _safe_query(
+        lambda: (
+            client.table("home_sections")
+            .select("section_key,title,subtitle,is_visible,position")
+            .eq("is_visible", True)
             .order("position")
             .execute()
             .data
-            or []
+        ),
+        [],
+    )
+    banners = _safe_query(
+        lambda: (
+            client.table("home_banners")
+            .select("id,title,subtitle,arati_time,image_url,action_target")
+            .eq("is_active", True)
+            .order("position")
+            .execute()
+            .data
+        ),
+        [],
+    )
+    scriptures = _safe_query(
+        lambda: (
+            client.table("scripture_verses")
+            .select("id,scripture_type,reference,sanskrit,transliteration,translation,purport,language,is_verse_of_the_day")
+            .order("is_verse_of_the_day", desc=True)
+            .order("id", desc=True)
+            .execute()
+            .data
+        ),
+        [],
+    )
+    votd = next((s for s in scriptures if s.get("is_verse_of_the_day")), scriptures[0] if scriptures else None)
+
+    courses = _safe_query(
+        lambda: (
+            client.table("courses")
+            .select("id,title,level,access_type,description,thumbnail_url,category_id")
+            .eq("status", "Published")
+            .order("id", desc=True)
+            .execute()
+            .data
+        ),
+        [],
+    )
+    if courses:
+        course_ids = [c["id"] for c in courses]
+        lessons = _safe_query(
+            lambda: (
+                client.table("course_lessons")
+                .select("id,course_id,title,description,media_type,media_url,study_material_url,duration_minutes,position")
+                .in_("course_id", course_ids)
+                .order("position")
+                .execute()
+                .data
+            ),
+            [],
         )
         lessons_by_course: dict[int, list[dict[str, Any]]] = {}
         for lesson in lessons:
@@ -109,23 +130,38 @@ def fetch_supabase_mobile_sync() -> dict[str, Any] | None:
         for c in courses:
             c["lessons"] = lessons_by_course.get(c["id"], [])
 
-    events = (
-        client.table("events")
-        .select("id,title,event_type,event_date,event_time,location,description,poster_url,registration_enabled")
-        .eq("is_published", True)
-        .order("event_date")
-        .execute()
-        .data
-        or []
+    events = _safe_query(
+        lambda: (
+            client.table("events")
+            .select("id,title,event_type,event_date,event_time,location,description,poster_url,registration_enabled")
+            .eq("is_published", True)
+            .order("event_date")
+            .execute()
+            .data
+        ),
+        [],
     )
-    announcements = (
-        client.table("announcements")
-        .select("id,title,schedule,location,description,tag")
-        .eq("is_published", True)
-        .order("id", desc=True)
-        .execute()
-        .data
-        or []
+    announcements = _safe_query(
+        lambda: (
+            client.table("announcements")
+            .select("id,title,schedule,location,description,tag")
+            .eq("is_published", True)
+            .order("id", desc=True)
+            .execute()
+            .data
+        ),
+        [],
+    )
+    books = _safe_query(
+        lambda: (
+            client.table("spiritual_books")
+            .select("id,title,author,category,description,cover_url,file_url")
+            .eq("is_published", True)
+            .order("id", desc=True)
+            .execute()
+            .data
+        ),
+        [],
     )
 
     return {
@@ -138,6 +174,7 @@ def fetch_supabase_mobile_sync() -> dict[str, Any] | None:
         "courses": courses,
         "events": events,
         "announcements": announcements,
+        "books": books,
     }
 
 
