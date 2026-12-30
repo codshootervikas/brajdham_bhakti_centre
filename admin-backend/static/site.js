@@ -129,7 +129,7 @@ function updateAuthHeader() {
     if (mbLabel) mbLabel.textContent = firstName;
   } else {
     if (btn) btn.textContent = "Sign In";
-    if (mbLabel) mbLabel.textContent = "Account";
+    if (mbLabel) mbLabel.textContent = "Profile";
   }
 }
 
@@ -164,7 +164,10 @@ async function fetchLiveData(showFeedback = false) {
 }
 
 function setActiveNav(view) {
-  const key = view === "course-detail" ? "courses" : view === "scripture-reader" ? "education" : view;
+  let key = view;
+  if (["explore", "courses", "course-detail", "education", "scripture-reader"].includes(view)) key = "explore";
+  else if (["sadhana", "japa"].includes(view)) key = "sadhana";
+  else if (["profile", "account"].includes(view)) key = "profile";
   document.querySelectorAll("[data-nav]").forEach((el) => {
     el.classList.toggle("active", el.dataset.nav === key);
   });
@@ -218,12 +221,13 @@ function renderCurrentView() {
     return;
   }
   if (state.view === "home") renderHome();
+  else if (state.view === "explore") renderExplore();
   else if (state.view === "courses") renderCourses();
   else if (state.view === "course-detail") renderCourseDetail(state.subId);
   else if (state.view === "education") renderEducation();
   else if (state.view === "events") renderEvents();
-  else if (state.view === "japa") renderJapa();
-  else if (state.view === "account") renderAccount();
+  else if (state.view === "sadhana" || state.view === "japa") renderJapa();
+  else if (state.view === "profile" || state.view === "account") renderAccount();
   else renderHome();
 }
 
@@ -302,39 +306,71 @@ function renderHome() {
         </section>
       ` : ""}
 
-      <!-- Quick Access Spiritual Features -->
+      <!-- Quick Access Spiritual Features (matches all 9 Android app features) -->
       <section class="section-block">
         <div class="section-head">
           <div>
-            <h2>Spiritual Portals</h2>
-            <p>Everything for your daily sadhana &amp; study in one place</p>
+            <h2>Quick Access</h2>
+            <p>Same 9 spiritual features as the Brajdham Android App</p>
           </div>
         </div>
         <div class="quick-grid">
           <button class="quick-tile" onclick="openScriptureFilter('Bhagavad Gita')">
             <span class="tile-icon"><svg viewBox="0 0 24 24" class="svg-icon"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
-            <strong>Bhagavad Gita</strong><small>Daily wisdom &amp; purport</small>
+            <strong>Bhagavad Gita</strong><small>Verses &amp; purport</small>
           </button>
           <button class="quick-tile" onclick="openScriptureFilter('Srimad Bhagavatam')">
             <span class="tile-icon"><svg viewBox="0 0 24 24" class="svg-icon"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M14 2v6h6M8 13h8M8 17h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
-            <strong>Srimad Bhagavatam</strong><small>Purana teachings</small>
+            <strong>Srimad Bhagavatam</strong><small>Sacred teachings</small>
           </button>
-          <button class="quick-tile" onclick="siteNavigate('japa')">
+          <button class="quick-tile" onclick="siteNavigate('sadhana')">
             <span class="tile-icon"><svg viewBox="0 0 24 24" class="svg-icon"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
-            <strong>Japa Counter</strong><small>${state.japa.rounds} rounds completed</small>
+            <strong>Japa Counter</strong><small>${state.japa.rounds} rounds today</small>
           </button>
           <button class="quick-tile" onclick="siteNavigate('courses')">
             <span class="tile-icon"><svg viewBox="0 0 24 24" class="svg-icon"><path d="M22 10L12 5 2 10l10 5 10-5z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M6 12v5c0 1.66 2.69 3 6 3s6-1.34 6-3v-5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
-            <strong>Spiritual Courses</strong><small>${(d.courses || []).length} published courses</small>
+            <strong>Spiritual Courses</strong><small>${(d.courses || []).length} courses</small>
           </button>
           <button class="quick-tile" onclick="siteNavigate('events')">
             <span class="tile-icon"><svg viewBox="0 0 24 24" class="svg-icon"><rect x="3" y="4" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 2v4M8 2v4M3 10h18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
-            <strong>Events &amp; Ekadashi</strong><small>${(d.events || []).length} upcoming programs</small>
+            <strong>Vaishnava Calendar</strong><small>${(d.events || []).length} events</small>
           </button>
-          <button class="quick-tile" onclick="siteNavigate('account')">
-            <span class="tile-icon"><svg viewBox="0 0 24 24" class="svg-icon"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
-            <strong>Devotee Account</strong><small>${state.userProfile ? "Manage profile" : "Register / Sign In"}</small>
+          <button class="quick-tile" onclick="siteNavigate('explore')">
+            <span class="tile-icon"><svg viewBox="0 0 24 24" class="svg-icon"><polygon points="5 3 19 12 5 21 5 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
+            <strong>Kirtan &amp; Bhajans</strong><small>Audio &amp; devotional</small>
           </button>
+          <button class="quick-tile" onclick="siteNavigate('explore')">
+            <span class="tile-icon"><svg viewBox="0 0 24 24" class="svg-icon"><rect x="2" y="7" width="20" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10 11l5 3-5 3v-6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
+            <strong>Spiritual Lectures</strong><small>Classes &amp; discourses</small>
+          </button>
+          <button class="quick-tile" onclick="window.scrollTo({top:0,behavior:'smooth'})">
+            <span class="tile-icon"><svg viewBox="0 0 24 24" class="svg-icon"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg></span>
+            <strong>Live Darshan</strong><small>Daily temple view</small>
+          </button>
+          <button class="quick-tile" onclick="siteNavigate('events')">
+            <span class="tile-icon"><svg viewBox="0 0 24 24" class="svg-icon"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
+            <strong>Temple Seva</strong><small>Join seva &amp; events</small>
+          </button>
+        </div>
+      </section>
+
+      <!-- Daily Sadhana Progress Tracker (matches Android app HomeScreen) -->
+      <section class="section-block">
+        <div class="card">
+          <div class="between">
+            <div>
+              <span class="badge gold">Daily Sadhana Tracker</span>
+              <h3 style="margin:6px 0 2px;font-size:1.4rem">Japa Rounds Today: <span id="home-rounds-count">${state.japa.rounds}</span> / 16</h3>
+              <p style="margin:0;color:var(--muted);font-size:0.86rem">Keep your daily chanting steady on both App and Website.</p>
+            </div>
+            <div class="row">
+              <button class="btn btn-outline btn-sm" onclick="addHomeJapaRound()">+1 Round</button>
+              <button class="btn btn-primary btn-sm" onclick="siteNavigate('sadhana')">Japa Counter</button>
+            </div>
+          </div>
+          <div class="sadhana-progress-track">
+            <div id="home-sadhana-bar" class="sadhana-progress-fill" style="width:${Math.min(100, Math.round((state.japa.rounds / 16) * 100))}%"></div>
+          </div>
         </div>
       </section>
 
@@ -451,6 +487,60 @@ function eventCardHtml(e) {
       <div class="meta-line">${esc(e.event_time || "")} • ${esc(e.location || "Temple Hall")}</div>
       <p>${esc(e.description || "")}</p>
       ${e.registration_enabled ? `<button class="btn btn-primary btn-sm" onclick="openEventRegModal(${e.id}, '${esc(e.title).replaceAll("'", "\\'")}')">Register Now</button>` : `<span class="badge">Open Entry</span>`}
+    </div>
+  `;
+}
+
+window.addHomeJapaRound = () => {
+  state.japa.rounds += 1;
+  saveJapa();
+  const c = $("#home-rounds-count");
+  const b = $("#home-sadhana-bar");
+  if (c) c.textContent = state.japa.rounds;
+  if (b) b.style.width = `${Math.min(100, Math.round((state.japa.rounds / 16) * 100))}%`;
+  toast(`Added 1 Japa round (${state.japa.rounds}/16)`);
+};
+
+function renderExplore() {
+  const courses = state.sync?.courses || [];
+  const books = state.sync?.books || [];
+  const scriptures = (state.sync?.scriptures || []).slice(0, 6);
+  $("#app-main").innerHTML = `
+    <div class="container">
+      ${backBar("Back to Home")}
+      <div class="section-head">
+        <div><h2>Explore Brajdham</h2><p>Courses, Scriptures, Lectures &amp; Spiritual Library</p></div>
+        <div class="row">
+          <button class="btn btn-outline btn-sm" onclick="siteNavigate('courses')">All Courses</button>
+          <button class="btn btn-primary btn-sm" onclick="siteNavigate('education')">All Scriptures</button>
+        </div>
+      </div>
+      <h3 style="margin:6px 0 12px">Spiritual Courses</h3>
+      ${courses.length === 0 ? `<div class="card" style="margin-bottom:24px"><p style="margin:0;color:var(--muted)">No published courses yet.</p></div>` : `
+        <div class="grid-3" style="margin-bottom:28px">${courses.map(courseCardHtml).join("")}</div>
+      `}
+      <h3 style="margin:6px 0 12px">Bhagavad Gita &amp; Srimad Bhagavatam</h3>
+      <div class="stack" style="margin-bottom:28px">
+        ${scriptures.length === 0 ? `<div class="card"><p style="margin:0;color:var(--muted)">No verses published yet.</p></div>` : scriptures.map((v) => `
+          <div class="verse-card">
+            <span class="badge gold">${esc(v.scripture_type)} • ${esc(v.reference)}</span>
+            <p class="verse-translation" style="margin-top:8px">${esc(v.translation || "")}</p>
+          </div>
+        `).join("")}
+      </div>
+      ${books.length > 0 ? `
+        <h3 style="margin:6px 0 12px">Digital Library</h3>
+        <div class="grid-3">
+          ${books.map((b) => `
+            <div class="card">
+              <span class="badge blue">${esc(b.category || "Book")}</span>
+              <h3 style="margin:8px 0 4px">${esc(b.title)}</h3>
+              <p style="font-size:0.86rem;color:var(--muted)">${esc(b.description || "")}</p>
+              ${b.file_url ? `<a href="${esc(b.file_url)}" target="_blank" rel="noopener" class="btn btn-outline btn-sm">Open Book</a>` : ""}
+            </div>
+          `).join("")}
+        </div>
+      ` : ""}
     </div>
   `;
 }
@@ -1067,7 +1157,7 @@ async function boot() {
   }
 
   const parts = window.location.hash.replace(/^#/, "").split("/");
-  const validViews = ["home", "courses", "course-detail", "education", "events", "japa", "account"];
+  const validViews = ["home", "explore", "courses", "course-detail", "education", "events", "sadhana", "japa", "profile", "account"];
   if (parts[0] && validViews.includes(parts[0])) {
     state.view = parts[0];
     state.subId = parts[1] || null;
