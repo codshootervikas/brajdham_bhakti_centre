@@ -501,35 +501,122 @@ window.addHomeJapaRound = () => {
   toast(`Added 1 Japa round (${state.japa.rounds}/16)`);
 };
 
+const EXPLORE_ITEMS = [
+  {
+    title: "Bhagavad Gita",
+    subtitle: "As It Is • 18 Chapters",
+    badge: "Scripture",
+    icon: `<svg viewBox="0 0 24 24" class="svg-icon"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 16v-4M12 8h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`,
+    action: "openScriptureFilter('Bhagavad Gita')",
+  },
+  {
+    title: "Srimad Bhagavatam",
+    subtitle: "12 Cantos of Wisdom",
+    badge: "Scripture",
+    icon: `<svg viewBox="0 0 24 24" class="svg-icon"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" fill="currentColor"/></svg>`,
+    action: "openScriptureFilter('Srimad Bhagavatam')",
+  },
+  {
+    title: "Japa Counter",
+    subtitle: "Track 108 Beads & Rounds",
+    badge: "Sadhana",
+    icon: `<svg viewBox="0 0 24 24" class="svg-icon"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M21 3v5h-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+    action: "siteNavigate('sadhana')",
+  },
+  {
+    title: "Kirtan & Bhajans",
+    subtitle: "Sacred Melodies & Mantras",
+    badge: "Audio",
+    icon: `<svg viewBox="0 0 24 24" class="svg-icon"><polygon points="7 4 20 12 7 20 7 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>`,
+    action: "siteNavigate('courses')",
+  },
+  {
+    title: "Spiritual Lectures",
+    subtitle: "Daily Pravachan & Classes",
+    badge: "Talks",
+    icon: `<svg viewBox="0 0 24 24" class="svg-icon"><polygon points="7 4 20 12 7 20 7 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>`,
+    action: "siteNavigate('courses')",
+  },
+  {
+    title: "Vaishnava Calendar",
+    subtitle: "Ekadashi & Festival Dates",
+    badge: "Calendar",
+    icon: `<svg viewBox="0 0 24 24" class="svg-icon"><rect x="3" y="4" width="18" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 2v4M8 2v4M3 10h18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+    action: "siteNavigate('events')",
+  },
+  {
+    title: "Live Darshan",
+    subtitle: "Temple Altar & Arati Timings",
+    badge: "Live",
+    icon: `<svg viewBox="0 0 24 24" class="svg-icon"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>`,
+    action: "siteNavigate('home')",
+  },
+  {
+    title: "Temple Seva",
+    subtitle: "Volunteer & Support Temple",
+    badge: "Seva",
+    icon: `<svg viewBox="0 0 24 24" class="svg-icon"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>`,
+    action: "siteNavigate('events')",
+  },
+  {
+    title: "Spiritual Courses",
+    subtitle: "Structured Learning & Lessons",
+    badge: "Courses",
+    icon: `<svg viewBox="0 0 24 24" class="svg-icon"><path d="M22 10L12 5 2 10l10 5 10-5z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M6 12v5c0 1.66 2.69 3 6 3s6-1.34 6-3v-5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>`,
+    action: "siteNavigate('courses')",
+  },
+];
+
 function renderExplore() {
   const courses = state.sync?.courses || [];
   const books = state.sync?.books || [];
-  const scriptures = (state.sync?.scriptures || []).slice(0, 6);
+  const q = (state.exploreSearch || "").toLowerCase();
+  const filteredItems = EXPLORE_ITEMS.filter(
+    (it) => !q || [it.title, it.subtitle, it.badge].join(" ").toLowerCase().includes(q)
+  );
   $("#app-main").innerHTML = `
     <div class="container">
       ${backBar("Back to Home")}
       <div class="section-head">
-        <div><h2>Explore Brajdham</h2><p>Courses, Scriptures, Lectures &amp; Spiritual Library</p></div>
-        <div class="row">
-          <button class="btn btn-outline btn-sm" onclick="siteNavigate('courses')">All Courses</button>
-          <button class="btn btn-primary btn-sm" onclick="siteNavigate('education')">All Scriptures</button>
+        <div>
+          <h2>Explore Bhakti</h2>
+          <p>Scriptures, kirtans, sadhana tools, and temple seva</p>
         </div>
       </div>
-      <h3 style="margin:6px 0 12px">Spiritual Courses</h3>
-      ${courses.length === 0 ? `<div class="card" style="margin-bottom:24px"><p style="margin:0;color:var(--muted)">No published courses yet.</p></div>` : `
-        <div class="grid-3" style="margin-bottom:28px">${courses.map(courseCardHtml).join("")}</div>
-      `}
-      <h3 style="margin:6px 0 12px">Bhagavad Gita &amp; Srimad Bhagavatam</h3>
+
+      <div class="explore-search">
+        <svg viewBox="0 0 24 24" class="svg-icon" style="color:var(--muted)"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <input type="search" id="explore-search-input" value="${esc(state.exploreSearch || "")}" placeholder="Search scriptures, kirtans, calendar..." />
+      </div>
+
       <div class="stack" style="margin-bottom:28px">
-        ${scriptures.length === 0 ? `<div class="card"><p style="margin:0;color:var(--muted)">No verses published yet.</p></div>` : scriptures.map((v) => `
-          <div class="verse-card">
-            <span class="badge gold">${esc(v.scripture_type)} • ${esc(v.reference)}</span>
-            <p class="verse-translation" style="margin-top:8px">${esc(v.translation || "")}</p>
-          </div>
+        ${filteredItems.map((it) => `
+          <button type="button" class="explore-row" onclick="${it.action}">
+            <div class="explore-row-left">
+              <span class="explore-icon-circle">${it.icon}</span>
+              <span class="explore-row-text">
+                <strong>${esc(it.title)}</strong>
+                <small>${esc(it.subtitle)}</small>
+              </span>
+            </div>
+            <div class="explore-row-right">
+              <span class="explore-pill">${esc(it.badge)}</span>
+              <svg viewBox="0 0 24 24" class="svg-icon" style="width:18px;height:18px;color:var(--muted)"><path d="M9 18l6-6-6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+          </button>
         `).join("")}
       </div>
+
+      ${courses.length > 0 ? `
+        <div class="section-head">
+          <div><h3 style="margin:0;font-size:1.4rem">Published Spiritual Courses</h3></div>
+          <button class="btn btn-outline btn-sm" onclick="siteNavigate('courses')">All Courses →</button>
+        </div>
+        <div class="grid-3" style="margin-bottom:28px">${courses.map(courseCardHtml).join("")}</div>
+      ` : ""}
+
       ${books.length > 0 ? `
-        <h3 style="margin:6px 0 12px">Digital Library</h3>
+        <div class="section-head"><div><h3 style="margin:0;font-size:1.4rem">Digital Library</h3></div></div>
         <div class="grid-3">
           ${books.map((b) => `
             <div class="card">
@@ -543,6 +630,11 @@ function renderExplore() {
       ` : ""}
     </div>
   `;
+
+  $("#explore-search-input")?.addEventListener("input", (e) => {
+    state.exploreSearch = e.target.value;
+    renderExplore();
+  });
 }
 
 // ---------- Courses Views ----------
