@@ -71,24 +71,36 @@ import java.util.Locale
 
 data class SadhanaDayEntry(
     val date: String, // YYYY-MM-DD
-    val getUp: Int = 0,
-    val prevSleep: Int = 0,
-    val daySleep: Int = 0,
-    val takingBath: Int = 0,
-    val japaAttendance: Int = 0,
-    val roundsBy730: Int = 0,
-    val totalRounds: Int = 0,
-    val completion16Time: Int = 0,
-    val bookReading: Int = 0,
-    val lectureHearing: Int = 0,
-    val selfStudy: Int = 0,
-    val sameDayFilled: Int = 0,
-    val ramayan9pm: Int = 0
+    val getUp: Int = -1,
+    val prevSleep: Int = -1,
+    val daySleep: Int = -1,
+    val takingBath: Int = -1,
+    val japaAttendance: Int = -1,
+    val roundsBy730: Int = -1,
+    val totalRounds: Int = -1,
+    val completion16Time: Int = -1,
+    val bookReading: Int = -1,
+    val lectureHearing: Int = -1,
+    val selfStudy: Int = -1,
+    val sameDayFilled: Int = -1,
+    val ramayan9pm: Int = -1
 ) {
+    val answeredCount: Int
+        get() = listOf(
+            getUp, prevSleep, daySleep, takingBath, japaAttendance,
+            roundsBy730, totalRounds, completion16Time, bookReading,
+            lectureHearing, selfStudy, sameDayFilled, ramayan9pm
+        ).count { it >= 0 }
+
+    val isComplete: Boolean
+        get() = answeredCount == 13
+
     val totalScore: Int
-        get() = getUp + prevSleep + daySleep + takingBath + japaAttendance +
-            roundsBy730 + totalRounds + completion16Time + bookReading +
-            lectureHearing + selfStudy + sameDayFilled + ramayan9pm
+        get() = listOf(
+            getUp, prevSleep, daySleep, takingBath, japaAttendance,
+            roundsBy730, totalRounds, completion16Time, bookReading,
+            lectureHearing, selfStudy, sameDayFilled, ramayan9pm
+        ).filter { it >= 0 }.sum()
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("entry_date", date)
@@ -197,14 +209,12 @@ fun SadhanaProgressCardScreen(
     var selectedDate by remember { mutableStateOf(todayStr) }
     var entries by remember { mutableStateOf(store.loadAll()) }
     var isSaving by remember { mutableStateOf(false) }
+    var submittedPopupEntry by remember { mutableStateOf<SadhanaDayEntry?>(null) }
 
-    // Form state bound to selectedDate
+    // Form state bound to selectedDate (all 13 questions start unselected: -1)
     var form by remember(selectedDate, entries) {
         mutableStateOf(
-            entries[selectedDate] ?: SadhanaDayEntry(
-                date = selectedDate,
-                sameDayFilled = if (selectedDate == todayStr) 5 else 0
-            )
+            entries[selectedDate] ?: SadhanaDayEntry(date = selectedDate)
         )
     }
 
@@ -255,17 +265,22 @@ fun SadhanaProgressCardScreen(
 
     fun saveEntry() {
         if (isSaving) return
+        if (entries.containsKey(selectedDate)) {
+            onShowMessage("Already submitted for $selectedDate. Duplicate entry is not allowed.")
+            return
+        }
+        if (!form.isComplete) {
+            onShowMessage("Please answer all 13 questions (${13 - form.answeredCount} remaining).")
+            return
+        }
         isSaving = true
         val toSave = form.copy(date = selectedDate)
-        val updated = entries.toMutableMap().apply { put(selectedDate, toSave) }
-        entries = updated
-        store.saveAll(updated)
 
         scope.launch {
             val token = sessionManager.getAccessToken()
-            var syncedRemote = false
+            var duplicateRejected = false
             if (token.isNotBlank()) {
-                syncedRemote = withContext(Dispatchers.IO) {
+                val res = withContext(Dispatchers.IO) {
                     runCatching {
                         val base = BuildConfig.BACKEND_URL.trimEnd('/')
                         val conn = (URL("$base/api/sadhana/progress").openConnection() as HttpURLConnection).apply {
@@ -277,16 +292,70 @@ fun SadhanaProgressCardScreen(
                             setRequestProperty("Authorization", "Bearer $token")
                         }
                         conn.outputStream.bufferedWriter().use { it.write(toSave.toJson().toString()) }
-                        conn.responseCode in 200..299
-                    }.getOrDefault(false)
+                        conn.responseCode
+                    }.getOrDefault(0)
                 }
+                if (res == 409) duplicateRejected = true
             }
             isSaving = false
-            onShowMessage(
-                if (syncedRemote) "Saved $selectedDate (${toSave.totalScore}/65) to cloud!"
-                else "Saved $selectedDate (${toSave.totalScore}/65) locally."
-            )
+            if (duplicateRejected) {
+                onShowMessage("Already submitted for $selectedDate. Duplicate entry is not allowed.")
+                return@launch
+            }
+            val updated = entries.toMutableMap().apply { put(selectedDate, toSave) }
+            entries = updated
+            store.saveAll(updated)
+            submittedPopupEntry = toSave
         }
+    }
+
+    submittedPopupEntry?.let { saved ->
+        val pct = String.format(Locale.US, "%.1f", (saved.totalScore / 65.0) * 100.0)
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { submittedPopupEntry = null },
+            title = {
+                Text(
+                    text = "Hare Krishna! Progress Card Saved",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Date: ${saved.date}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = HeaderNavy,
+                        border = BorderStroke(2.dp, AccentGold)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 28.dp, vertical = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("TODAY'S SCORE", color = Color(0xFFF0C975), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("${saved.totalScore} / 65", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
+                            Text("$pct% Complete", color = Color(0xFF4ADE80), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "This date is now locked and cannot be submitted again. Keep chanting Hare Krishna!",
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = { submittedPopupEntry = null }) {
+                    Text("Jaya! Done", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
     }
 
     Scaffold(
@@ -503,14 +572,14 @@ fun SadhanaProgressCardScreen(
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                             )
                             Text(
-                                text = if (alreadyFilled) "Filled — you can view or update" else "Not filled yet — complete below",
+                                text = if (alreadyFilled) "Already Submitted & Locked — cannot repeat" else "${form.answeredCount} / 13 questions answered",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (alreadyFilled) FilledGreen else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Surface(shape = RoundedCornerShape(10.dp), color = AccentGold) {
+                        Surface(shape = RoundedCornerShape(10.dp), color = if (alreadyFilled) FilledGreen else AccentGold) {
                             Text(
-                                text = "${form.totalScore} / 65",
+                                text = "${(entries[selectedDate] ?: form).totalScore} / 65",
                                 color = Color.White,
                                 fontWeight = FontWeight.ExtraBold,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -519,6 +588,44 @@ fun SadhanaProgressCardScreen(
                     }
                 }
             }
+
+            if (entries.containsKey(selectedDate)) {
+                item {
+                    val locked = entries[selectedDate]!!
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = FilledGreen.copy(alpha = 0.08f)),
+                        border = BorderStroke(1.5.dp, FilledGreen),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Progress Card Submitted & Locked",
+                                color = FilledGreen,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "This date has already been recorded and cannot be submitted again. Select a missing date from the calendar above.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Get up: ${locked.getUp}/5 • Prev Sleep: ${locked.prevSleep}/5 • Day Sleep: ${locked.daySleep}/5 • Bath: ${locked.takingBath}/5",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            Text(
+                                text = "Japa Att: ${locked.japaAttendance}/5 • By 7:30: ${locked.roundsBy730}/5 • Total Rounds: ${locked.totalRounds}/5 • 16 Done: ${locked.completion16Time}/5",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            Text(
+                                text = "Book: ${locked.bookReading}/5 • Lecture: ${locked.lectureHearing}/5 • Study: ${locked.selfStudy}/5 • Same Day: ${locked.sameDayFilled}/5 • Ramayan: ${locked.ramayan9pm}/5",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                }
+            } else {
 
             // All 13 Exact Progress Card Questions
             item {
@@ -657,6 +764,7 @@ fun SadhanaProgressCardScreen(
                     )
                 }
             }
+            } // end else (not locked)
 
             // Filled History List
             if (entries.isNotEmpty()) {

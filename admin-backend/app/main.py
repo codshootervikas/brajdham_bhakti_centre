@@ -2539,13 +2539,39 @@ def save_sadhana_progress(
         sb = get_supabase_admin()
         if sb is not None:
             try:
-                sb.table("sadhana_progress_cards").upsert(record, on_conflict="user_id,entry_date").execute()
+                existing = (
+                    sb.table("sadhana_progress_cards")
+                    .select("id")
+                    .eq("user_id", user_id)
+                    .eq("entry_date", date_str)
+                    .limit(1)
+                    .execute()
+                    .data
+                    or []
+                )
+                if existing:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Progress card for {date_str} is already submitted and cannot be repeated.",
+                    )
+                sb.table("sadhana_progress_cards").insert(record).execute()
                 return {"status": "saved", "entry_date": date_str, "total_score": total, "max_score": 65, "source": "supabase"}
-            except Exception as exc:
+            except HTTPException:
+                raise
+            except Exception:
                 # Fall through to SQLite if table isn't migrated yet
                 pass
 
     with get_db() as conn:
+        exists_local = conn.execute(
+            "SELECT id FROM sadhana_progress_cards WHERE user_id = ? AND entry_date = ?",
+            (user_id, date_str),
+        ).fetchone()
+        if exists_local is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Progress card for {date_str} is already submitted and cannot be repeated.",
+            )
         conn.execute(
             """
             INSERT INTO sadhana_progress_cards (
@@ -2553,14 +2579,6 @@ def save_sadhana_progress(
                 rounds_by_730, total_rounds, completion_16_time, book_reading, lecture_hearing,
                 self_study, same_day_filled, ramayan_9pm, total_score, updated_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(user_id, entry_date) DO UPDATE SET
-                get_up=excluded.get_up, prev_sleep=excluded.prev_sleep, day_sleep=excluded.day_sleep,
-                taking_bath=excluded.taking_bath, japa_attendance=excluded.japa_attendance,
-                rounds_by_730=excluded.rounds_by_730, total_rounds=excluded.total_rounds,
-                completion_16_time=excluded.completion_16_time, book_reading=excluded.book_reading,
-                lecture_hearing=excluded.lecture_hearing, self_study=excluded.self_study,
-                same_day_filled=excluded.same_day_filled, ramayan_9pm=excluded.ramayan_9pm,
-                total_score=excluded.total_score, updated_at=excluded.updated_at
             """,
             (
                 user_id, date_str, payload.get_up, payload.prev_sleep, payload.day_sleep,

@@ -996,12 +996,16 @@ function spcSaveLocal(map) {
 
 function spcBlankForm(dateStr) {
   const f = { entry_date: dateStr };
-  SPC_QUESTIONS.forEach((q) => { f[q.key] = q.key === "same_day_filled" && dateStr === spcTodayStr() ? 5 : 0; });
+  SPC_QUESTIONS.forEach((q) => { f[q.key] = null; });
   return f;
 }
 
+function spcAnsweredCount(f) {
+  return SPC_QUESTIONS.filter((q) => f[q.key] !== null && f[q.key] !== undefined).length;
+}
+
 function spcCalcTotal(f) {
-  return SPC_QUESTIONS.reduce((sum, q) => sum + Number(f[q.key] || 0), 0);
+  return SPC_QUESTIONS.reduce((sum, q) => sum + (f[q.key] !== null && f[q.key] !== undefined ? Number(f[q.key]) : 0), 0);
 }
 
 async function renderJapa() {
@@ -1056,7 +1060,9 @@ async function renderJapa() {
       : spcBlankForm(spc.selectedDate);
   }
   const f = spc.form;
-  const formTotal = spcCalcTotal(f);
+  const isLocked = Boolean(entries[spc.selectedDate]);
+  const formTotal = isLocked ? Number(entries[spc.selectedDate].total_score ?? spcCalcTotal(entries[spc.selectedDate])) : spcCalcTotal(f);
+  const answeredCount = isLocked ? SPC_QUESTIONS.length : spcAnsweredCount(f);
 
   $("#app-main").innerHTML = `
     <div class="container">
@@ -1117,27 +1123,45 @@ async function renderJapa() {
           <div class="between">
             <div>
               <h3 style="margin:0;font-size:1.35rem">Date: ${esc(spc.selectedDate)}</h3>
-              <small style="color:${entries[spc.selectedDate] ? "#106a4a" : "var(--muted)"}">
-                ${entries[spc.selectedDate] ? "Filled — view or update below" : "Not filled yet — complete all 13 items"}
+              <small style="color:${isLocked ? "#106a4a" : "var(--muted)"};font-weight:${isLocked ? "700" : "400"}">
+                ${isLocked ? "Already Submitted & Locked — cannot be repeated" : `${answeredCount} / ${SPC_QUESTIONS.length} questions answered`}
               </small>
             </div>
-            <span class="badge gold" style="font-size:0.95rem;padding:6px 14px" id="spc-live-total">${formTotal} / 65</span>
+            <span class="badge ${isLocked ? "success" : "gold"}" style="font-size:0.95rem;padding:6px 14px" id="spc-live-total">${formTotal} / 65</span>
           </div>
         </div>
 
-        ${SPC_QUESTIONS.map((q) => `
-          <div class="card">
-            <strong>${esc(q.title)}</strong>
-            <p style="margin:4px 0 0;font-size:0.82rem;color:var(--muted)">${esc(q.rubric)}</p>
-            <div class="spc-q-row">
-              ${q.opts.map((val) => `
-                <button type="button" class="spc-score-btn ${Number(f[q.key]) === val ? "active" : ""}" onclick="spcSetScore('${q.key}', ${val})">${val}</button>
+        ${isLocked ? `
+          <div class="card" style="border:1.5px solid #106a4a;background:rgba(16,106,74,0.08)">
+            <div style="text-align:center;padding:8px 0 14px">
+              <div style="font-size:1.8rem">✅</div>
+              <h3 style="margin:4px 0;color:#106a4a">Progress Card Submitted!</h3>
+              <p style="margin:0;font-size:0.86rem;color:var(--muted)">This date's entry is locked and cannot be submitted again. Select another missing date from the calendar above.</p>
+            </div>
+            <div class="stack" style="gap:6px">
+              ${SPC_QUESTIONS.map((q) => `
+                <div class="between" style="padding:7px 0;border-bottom:1px solid var(--border);font-size:0.88rem">
+                  <span>${esc(q.title.replace(" *", ""))}</span>
+                  <strong>${entries[spc.selectedDate][q.key] ?? 0} / 5</strong>
+                </div>
               `).join("")}
             </div>
           </div>
-        `).join("")}
+        ` : `
+          ${SPC_QUESTIONS.map((q) => `
+            <div class="card">
+              <strong>${esc(q.title)}</strong>
+              <p style="margin:4px 0 0;font-size:0.82rem;color:var(--muted)">${esc(q.rubric)}</p>
+              <div class="spc-q-row">
+                ${q.opts.map((val) => `
+                  <button type="button" class="spc-score-btn ${f[q.key] === val ? "active" : ""}" onclick="spcSetScore('${q.key}', ${val})">${val}</button>
+                `).join("")}
+              </div>
+            </div>
+          `).join("")}
 
-        <button type="button" class="btn btn-primary btn-lg" onclick="spcSaveCard()">Save Progress Card (${formTotal} / 65)</button>
+          <button type="button" class="btn btn-primary btn-lg" onclick="spcSaveCard()">Save Progress Card (${formTotal} / 65)</button>
+        `}
 
         ${allDates.length > 0 ? `
           <div class="card">
@@ -1208,21 +1232,53 @@ window.spcSetScore = (key, val) => {
 };
 
 window.spcSaveCard = async () => {
-  const f = { ...state.spc.form, entry_date: state.spc.selectedDate };
+  const ds = state.spc.selectedDate;
+  if (state.spc.entries[ds]) {
+    toast(`Already submitted for ${ds}. Duplicate entry not allowed.`);
+    return;
+  }
+  const missingQ = SPC_QUESTIONS.filter((q) => state.spc.form[q.key] === null || state.spc.form[q.key] === undefined);
+  if (missingQ.length > 0) {
+    toast(`Please answer all 13 questions (${missingQ.length} remaining).`);
+    return;
+  }
+  const f = { ...state.spc.form, entry_date: ds };
   f.total_score = spcCalcTotal(f);
-  state.spc.entries[f.entry_date] = f;
-  spcSaveLocal(state.spc.entries);
+  const pct = ((f.total_score / 65) * 100).toFixed(1);
+
   if (state.userToken) {
     try {
       await apiJson("/api/sadhana/progress", { method: "POST", body: JSON.stringify(f) });
-      toast(`Saved ${f.entry_date} (${f.total_score}/65) to cloud!`);
     } catch (err) {
-      toast(`Saved locally (${f.total_score}/65). Cloud sync pending.`);
+      if (String(err.message).toLowerCase().includes("already submitted")) {
+        toast(err.message);
+        return;
+      }
+      // Continue saving locally if offline
     }
-  } else {
-    toast(`Saved ${f.entry_date} (${f.total_score}/65)! Sign in to sync to cloud.`);
   }
+  state.spc.entries[ds] = f;
+  spcSaveLocal(state.spc.entries);
   renderJapa();
+
+  openModal(
+    "Hare Krishna! Progress Card Submitted",
+    `
+      <div style="text-align:center;padding:8px 0">
+        <div style="font-size:2.8rem;margin-bottom:6px">🙏</div>
+        <div style="font-size:0.86rem;color:var(--muted);margin-bottom:10px">Date: <strong>${esc(ds)}</strong></div>
+        <div style="display:inline-block;background:linear-gradient(135deg,#132a42,#1c3d5e);color:#fff;padding:16px 32px;border-radius:18px;border:2px solid #c8942c;margin-bottom:14px">
+          <div style="font-size:0.75rem;color:#f0c975;font-weight:800;letter-spacing:0.1em">TODAY'S SCORE</div>
+          <div style="font-size:2.1rem;font-weight:800">${f.total_score} / 65</div>
+          <div style="font-size:0.85rem;color:#7ae5aa;font-weight:700">${pct}% Complete</div>
+        </div>
+        <p style="margin:0 0 16px;font-size:0.88rem;color:var(--muted)">
+          Your Sadhana Progress Card has been saved and locked for this date. Keep chanting Hare Krishna and stay steady!
+        </p>
+        <button type="button" class="btn btn-primary" onclick="document.getElementById('site-modal-backdrop').classList.add('hidden')">Jaya! Done</button>
+      </div>
+    `
+  );
 };
 
 // ---------- User Account / Auth (No SMS Verification) ----------
