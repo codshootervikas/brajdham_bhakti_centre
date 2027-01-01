@@ -1,6 +1,7 @@
 package com.vikas.brajdhambhakticentre.ui.home
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,10 +47,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vikas.brajdhambhakticentre.BuildConfig
+import com.vikas.brajdhambhakticentre.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -264,18 +268,36 @@ fun LeaderboardScreen(
                             }
                         }
                         Spacer(modifier = Modifier.width(10.dp))
-                        Surface(
-                            shape = CircleShape,
-                            color = accent.copy(alpha = 0.16f),
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = initials,
-                                    color = accent,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
-                                )
+                        val avatarRes = when (entry.name.trim().lowercase(Locale.US)) {
+                            "hg radha mohan prabhu" -> R.drawable.avatar_radha_mohan
+                            "hg mohini radha mataji" -> R.drawable.avatar_mohini_radha
+                            "hg hemangi priya mataji" -> R.drawable.avatar_hemangi_priya
+                            "hg prema vinodini mataji" -> R.drawable.avatar_prema_vinodini
+                            else -> null
+                        }
+                        if (avatarRes != null) {
+                            Image(
+                                painter = painterResource(id = avatarRes),
+                                contentDescription = entry.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                            )
+                        } else {
+                            Surface(
+                                shape = CircleShape,
+                                color = accent.copy(alpha = 0.16f),
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = initials,
+                                        color = accent,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp
+                                    )
+                                }
                             }
                         }
                         Spacer(modifier = Modifier.width(10.dp))

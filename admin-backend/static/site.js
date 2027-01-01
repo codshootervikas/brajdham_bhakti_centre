@@ -670,14 +670,27 @@ function lbInitials(name) {
   return parts.length >= 2 ? (parts[0][0] + parts[1][0]).toUpperCase() : (cleaned[0] || "D").toUpperCase();
 }
 
+const LB_AVATAR_MAP = {
+  "hg radha mohan prabhu": "/static/avatars/radha_mohan.jpg",
+  "hg mohini radha mataji": "/static/avatars/mohini_radha.jpg",
+  "hg hemangi priya mataji": "/static/avatars/hemangi_priya.jpg",
+  "hg prema vinodini mataji": "/static/avatars/prema_vinodini.jpg",
+};
+
+function lbAvatarUrl(entry) {
+  if (entry.avatar_url) return entry.avatar_url;
+  return LB_AVATAR_MAP[String(entry.devotee_name || "").trim().toLowerCase()] || "";
+}
+
 function lbPodiumCardHtml(e) {
   const rClass = e.rank <= 5 ? `r${e.rank}` : "";
   const pct = Number(e.annual_percentage || 0).toFixed(2);
   const barWidth = Math.max(2, Math.min(100, Number(e.annual_percentage || 0)));
+  const avatar = lbAvatarUrl(e);
   return `
     <div class="lb-podium-card ${rClass}">
       <div class="lb-rank-badge ${rClass}">#${e.rank}</div>
-      <div class="lb-avatar">${e.avatar_url ? `<img src="${esc(e.avatar_url)}" alt="${esc(e.devotee_name)}" />` : esc(lbInitials(e.devotee_name))}</div>
+      <div class="lb-avatar">${avatar ? `<img src="${esc(avatar)}" alt="${esc(e.devotee_name)}" />` : esc(lbInitials(e.devotee_name))}</div>
       <div class="lb-podium-main">
         <div class="lb-podium-top">
           <strong>${esc(e.devotee_name)}</strong>
