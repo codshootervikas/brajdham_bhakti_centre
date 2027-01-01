@@ -219,6 +219,12 @@ fun BrajdhamAuthApp(viewModel: AuthViewModel) {
                     }
                 }
             }
+
+            if (uiState.isLoading) {
+                com.vikas.brajdhambhakticentre.ui.common.BrajdhamLoadingOverlay(
+                    message = "Processing..."
+                )
+            }
         }
     }
 }

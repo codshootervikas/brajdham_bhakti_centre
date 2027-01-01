@@ -286,6 +286,38 @@ label span { display: block; font-size: 0.82rem; font-weight: 600; color: var(--
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* Unique Brajdham Saffron-Gold Progress Bar & Global Loading Overlay */
+.bd-progress-track {
+  width: 100%; height: 8px; border-radius: 999px; overflow: hidden;
+  background: rgba(212, 154, 42, 0.22); position: relative;
+}
+.bd-progress-track.thin {
+  position: fixed; top: 0; left: 0; right: 0; height: 4px; border-radius: 0; z-index: 200;
+}
+.bd-progress-bar {
+  position: absolute; top: 0; bottom: 0; width: 42%; border-radius: 999px;
+  background: linear-gradient(90deg, #c75b12, #f6d27f, #d49a2a, #c75b12);
+  animation: bdSlide 1.2s ease-in-out infinite;
+}
+@keyframes bdSlide {
+  0% { left: -45%; }
+  100% { left: 105%; }
+}
+.bd-overlay {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(4px); z-index: 190;
+  display: grid; place-items: center; padding: 20px;
+}
+.bd-overlay-card {
+  width: 100%; max-width: 320px; background: var(--surface);
+  border: 1.5px solid rgba(212, 154, 42, 0.7); border-radius: 22px;
+  padding: 24px; text-align: center; box-shadow: 0 18px 42px rgba(0, 0, 0, 0.25);
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
+}
+.bd-overlay-card img { width: 52px; height: 52px; border-radius: 14px; object-fit: cover; border: 1px solid var(--border); }
+.bd-overlay-card strong { font-size: 0.96rem; color: var(--text); }
+.bd-overlay-card small { font-size: 0.78rem; color: var(--muted); }
+
 /* Back Navigation Bar */
 .back-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
 .back-btn {

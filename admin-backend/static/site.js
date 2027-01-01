@@ -33,6 +33,20 @@ function toast(msg) {
   el._t = setTimeout(() => el.classList.add("hidden"), 3000);
 }
 
+function showLoader(msg = "Please wait...") {
+  const top = $("#bd-top-progress");
+  const ov = $("#bd-loading-overlay");
+  const label = $("#bd-loading-msg");
+  if (label) label.textContent = msg;
+  top?.classList.remove("hidden");
+  ov?.classList.remove("hidden");
+}
+
+function hideLoader() {
+  $("#bd-top-progress")?.classList.add("hidden");
+  $("#bd-loading-overlay")?.classList.add("hidden");
+}
+
 function openModal(title, html) {
   $("#site-modal-title").textContent = title;
   $("#site-modal-body").innerHTML = html;
@@ -159,6 +173,7 @@ function applySettings() {
 }
 
 async function fetchLiveData(showFeedback = false) {
+  if (showFeedback) showLoader("Refreshing content...");
   try {
     const [syncData, lbData] = await Promise.all([
       apiJson("/api/mobile/sync", { _noAuth: true }),
@@ -170,6 +185,8 @@ async function fetchLiveData(showFeedback = false) {
     if (showFeedback) toast("Content refreshed from backend");
   } catch (err) {
     toast("Could not refresh content: " + err.message);
+  } finally {
+    if (showFeedback) hideLoader();
   }
 }
 
@@ -1293,9 +1310,12 @@ window.spcSaveCard = async () => {
   f.total_score = spcCalcTotal(f);
   const pct = ((f.total_score / 65) * 100).toFixed(1);
 
+  showLoader("Saving Progress Card...");
   try {
     await apiJson("/api/sadhana/progress", { method: "POST", body: JSON.stringify(f) });
+    hideLoader();
   } catch (err) {
+    hideLoader();
     toast(err.message || "Could not save progress card.");
     return;
   }
@@ -1677,16 +1697,19 @@ function renderUserProfileView() {
         errEl.classList.remove("hidden");
         return;
       }
+      showLoader("Deleting your account permanently...");
       try {
         await apiJson("/api/web/auth/delete-account", {
           method: "POST",
           body: JSON.stringify({ password: pw }),
         });
+        hideLoader();
         closeModal();
         logoutUserLocal();
         toast("Your account has been permanently deleted.");
         navigate("home");
       } catch (err) {
+        hideLoader();
         errEl.textContent = err.message;
         errEl.classList.remove("hidden");
       }

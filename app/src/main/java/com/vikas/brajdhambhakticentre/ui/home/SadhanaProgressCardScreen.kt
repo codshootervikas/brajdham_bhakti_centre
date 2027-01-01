@@ -820,6 +820,12 @@ fun SadhanaProgressCardScreen(
             }
         }
     }
+
+    if (isSaving) {
+        com.vikas.brajdhambhakticentre.ui.common.BrajdhamLoadingOverlay(
+            message = "Saving Sadhana Progress Card..."
+        )
+    }
 }
 
 @Composable
