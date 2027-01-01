@@ -586,8 +586,26 @@ class AuthViewModel(
         }
     }
 
-    fun deleteAccount(context: Context? = null) {
+    fun deleteAccount(context: Context? = null, password: String = "") {
+        val currentEmail = _uiState.value.devotee?.email.orEmpty()
+        if (SupabaseClient.isConfigured && currentEmail.isNotBlank() && password.isBlank()) {
+            _uiState.update { it.copy(networkError = "Please enter your account password to delete your account.") }
+            return
+        }
         viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, networkError = null) }
+            if (SupabaseClient.isConfigured && currentEmail.isNotBlank()) {
+                val verified = SupabaseClient.signInWithEmail(currentEmail, password)
+                if (verified.isFailure) {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            networkError = "Incorrect password. Account was not deleted."
+                        )
+                    }
+                    return@launch
+                }
+            }
             val token = withContext(ioDispatcher) { sessionStore.getAccessToken() }
             withContext(ioDispatcher) {
                 RemoteSyncClient.deleteAccount(token)

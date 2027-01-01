@@ -209,7 +209,7 @@ fun BrajdhamAuthApp(viewModel: AuthViewModel) {
                                 viewModel.signOut(context)
                                 viewModel.signInWithGoogle(context)
                             },
-                            onDeleteAccount = { viewModel.deleteAccount(context) },
+                            onDeleteAccount = { password -> viewModel.deleteAccount(context, password) },
                             onShowSnackbar = { msg ->
                                 coroutineScope.launch {
                                     snackbarHostState.showSnackbar(msg)

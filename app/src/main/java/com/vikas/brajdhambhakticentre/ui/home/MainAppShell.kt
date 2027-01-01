@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Person
@@ -40,9 +41,13 @@ import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -105,7 +110,7 @@ fun MainAppShell(
     onUpdateProfile: ((DevoteeProfile) -> Unit)? = null,
     onChangePassword: ((String, String) -> Unit)? = null,
     onSwitchAccount: (() -> Unit)? = null,
-    onDeleteAccount: (() -> Unit)? = null,
+    onDeleteAccount: ((String) -> Unit)? = null,
     networkError: String? = null,
     onDismissError: () -> Unit = {}
 ) {
@@ -132,6 +137,9 @@ fun MainAppShell(
     var isEditingProfile by rememberSaveable { mutableStateOf(false) }
     var showLeaderboard by rememberSaveable { mutableStateOf(false) }
     var showProgressCard by rememberSaveable { mutableStateOf(false) }
+    var showDeleteAccountDialog by rememberSaveable { mutableStateOf(false) }
+    var deletePassword by remember { mutableStateOf("") }
+    var deletePasswordError by remember { mutableStateOf<String?>(null) }
     var isRefreshing by remember { mutableStateOf(false) }
     var syncedContent by remember {
         mutableStateOf(ContentCacheManager(context).load())
@@ -207,6 +215,69 @@ fun MainAppShell(
             onShowMessage = onShowSnackbar
         )
         return
+    }
+
+    if (showDeleteAccountDialog && onDeleteAccount != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteAccountDialog = false },
+            title = {
+                Text(
+                    text = "Are you sure you want to delete your account?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "This action is permanent and cannot be undone. Please enter your account password to confirm deletion.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = deletePassword,
+                        onValueChange = {
+                            deletePassword = it
+                            deletePasswordError = null
+                        },
+                        label = { Text("Account Password *") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        isError = deletePasswordError != null,
+                        supportingText = deletePasswordError?.let { msg -> { Text(msg) } },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (deletePassword.isBlank()) {
+                            deletePasswordError = "Account password is required to delete."
+                            return@Button
+                        }
+                        val pw = deletePassword
+                        showDeleteAccountDialog = false
+                        deletePassword = ""
+                        onDeleteAccount(pw)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text("Delete Account")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showDeleteAccountDialog = false
+                    deletePassword = ""
+                    deletePasswordError = null
+                }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     if (showLeaderboard) {
@@ -359,6 +430,32 @@ fun MainAppShell(
                     },
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
+                if (onDeleteAccount != null) {
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+                    NavigationDrawerItem(
+                        label = {
+                            Text(
+                                text = "Delete Account",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        selected = false,
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Delete,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            deletePassword = ""
+                            deletePasswordError = null
+                            showDeleteAccountDialog = true
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                }
             }
         }
     ) {
@@ -558,7 +655,7 @@ fun MainAppShell(
                                 onEditProfile = { isEditingProfile = true },
                                 onChangePassword = onChangePassword,
                                 onSwitchAccount = onSwitchAccount,
-                                onDeleteAccount = onDeleteAccount,
+                                onDeleteAccount = null,
                                 networkError = networkError,
                                 onDismissError = onDismissError
                             )

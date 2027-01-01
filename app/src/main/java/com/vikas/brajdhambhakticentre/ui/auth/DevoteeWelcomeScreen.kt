@@ -271,19 +271,6 @@ fun DevoteeWelcomeScreen(
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
                         )
                     }
-
-                    if (onDeleteAccount != null) {
-                        androidx.compose.material3.TextButton(
-                            onClick = { showDeleteConfirm = true },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "Delete Account",
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                    }
                 }
             }
         }
