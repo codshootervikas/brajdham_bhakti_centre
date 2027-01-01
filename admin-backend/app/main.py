@@ -2537,30 +2537,33 @@ def save_sadhana_progress(
 
     if is_supabase_configured():
         sb = get_supabase_admin()
-        if sb is not None:
-            try:
-                existing = (
-                    sb.table("sadhana_progress_cards")
-                    .select("id")
-                    .eq("user_id", user_id)
-                    .eq("entry_date", date_str)
-                    .limit(1)
-                    .execute()
-                    .data
-                    or []
+        if sb is None:
+            raise HTTPException(status_code=503, detail="Database connection unavailable.")
+        try:
+            existing = (
+                sb.table("sadhana_progress_cards")
+                .select("id")
+                .eq("user_id", user_id)
+                .eq("entry_date", date_str)
+                .limit(1)
+                .execute()
+                .data
+                or []
+            )
+            if existing:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Progress card for {date_str} is already submitted and cannot be repeated.",
                 )
-                if existing:
-                    raise HTTPException(
-                        status_code=409,
-                        detail=f"Progress card for {date_str} is already submitted and cannot be repeated.",
-                    )
-                sb.table("sadhana_progress_cards").insert(record).execute()
-                return {"status": "saved", "entry_date": date_str, "total_score": total, "max_score": 65, "source": "supabase"}
-            except HTTPException:
-                raise
-            except Exception:
-                # Fall through to SQLite if table isn't migrated yet
-                pass
+            sb.table("sadhana_progress_cards").insert(record).execute()
+            return {"status": "saved", "entry_date": date_str, "total_score": total, "max_score": 65, "source": "supabase"}
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Could not save to database. Please run SQL migration 011_sadhana_progress_cards.sql in Supabase. ({exc})",
+            )
 
     with get_db() as conn:
         exists_local = conn.execute(

@@ -1131,7 +1131,19 @@ async function renderJapa() {
           </div>
         </div>
 
-        ${isLocked ? `
+        ${!state.userToken || !state.userProfile ? `
+          <div class="card" style="text-align:center;padding:30px 20px;border:1.5px solid var(--gold)">
+            <div style="font-size:2rem;margin-bottom:8px">🔒</div>
+            <h3 style="margin:0 0 6px;font-size:1.35rem">Login Required to Fill Progress Card</h3>
+            <p style="margin:0 0 18px;color:var(--muted);font-size:0.9rem">
+              Only registered &amp; logged-in devotees can submit their Daily Sadhana Progress Card so it saves under your name in the Admin Panel.
+            </p>
+            <div class="row" style="justify-content:center">
+              <button type="button" class="btn btn-primary" onclick="state.authTab='login';siteNavigate('profile')">Sign In</button>
+              <button type="button" class="btn btn-outline" onclick="state.authTab='register';siteNavigate('profile')">Register First</button>
+            </div>
+          </div>
+        ` : isLocked ? `
           <div class="card" style="border:1.5px solid #106a4a;background:rgba(16,106,74,0.08)">
             <div style="text-align:center;padding:8px 0 14px">
               <div style="font-size:1.8rem">✅</div>
@@ -1232,6 +1244,11 @@ window.spcSetScore = (key, val) => {
 };
 
 window.spcSaveCard = async () => {
+  if (!state.userToken || !state.userProfile) {
+    toast("Please sign in or register first to submit your Progress Card.");
+    navigate("profile");
+    return;
+  }
   const ds = state.spc.selectedDate;
   if (state.spc.entries[ds]) {
     toast(`Already submitted for ${ds}. Duplicate entry not allowed.`);
@@ -1246,16 +1263,11 @@ window.spcSaveCard = async () => {
   f.total_score = spcCalcTotal(f);
   const pct = ((f.total_score / 65) * 100).toFixed(1);
 
-  if (state.userToken) {
-    try {
-      await apiJson("/api/sadhana/progress", { method: "POST", body: JSON.stringify(f) });
-    } catch (err) {
-      if (String(err.message).toLowerCase().includes("already submitted")) {
-        toast(err.message);
-        return;
-      }
-      // Continue saving locally if offline
-    }
+  try {
+    await apiJson("/api/sadhana/progress", { method: "POST", body: JSON.stringify(f) });
+  } catch (err) {
+    toast(err.message || "Could not save progress card.");
+    return;
   }
   state.spc.entries[ds] = f;
   spcSaveLocal(state.spc.entries);

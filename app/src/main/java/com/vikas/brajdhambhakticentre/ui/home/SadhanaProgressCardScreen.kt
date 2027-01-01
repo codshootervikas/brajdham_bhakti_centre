@@ -273,33 +273,40 @@ fun SadhanaProgressCardScreen(
             onShowMessage("Please answer all 13 questions (${13 - form.answeredCount} remaining).")
             return
         }
+        val token = sessionManager.getAccessToken()
+        if (token.isBlank()) {
+            onShowMessage("Please sign in with your registered account first to submit your Progress Card.")
+            return
+        }
         isSaving = true
         val toSave = form.copy(date = selectedDate)
 
         scope.launch {
-            val token = sessionManager.getAccessToken()
-            var duplicateRejected = false
-            if (token.isNotBlank()) {
-                val res = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val base = BuildConfig.BACKEND_URL.trimEnd('/')
-                        val conn = (URL("$base/api/sadhana/progress").openConnection() as HttpURLConnection).apply {
-                            requestMethod = "POST"
-                            connectTimeout = 5000
-                            readTimeout = 5000
-                            doOutput = true
-                            setRequestProperty("Content-Type", "application/json")
-                            setRequestProperty("Authorization", "Bearer $token")
-                        }
-                        conn.outputStream.bufferedWriter().use { it.write(toSave.toJson().toString()) }
-                        conn.responseCode
-                    }.getOrDefault(0)
-                }
-                if (res == 409) duplicateRejected = true
+            val resultPair = withContext(Dispatchers.IO) {
+                runCatching {
+                    val base = BuildConfig.BACKEND_URL.trimEnd('/')
+                    val conn = (URL("$base/api/sadhana/progress").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json")
+                        setRequestProperty("Authorization", "Bearer $token")
+                    }
+                    conn.outputStream.bufferedWriter().use { it.write(toSave.toJson().toString()) }
+                    val code = conn.responseCode
+                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                    val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    val detail = runCatching { JSONObject(body).optString("detail", "") }.getOrDefault("")
+                    Pair(code, detail.ifBlank { body.take(160) })
+                }.getOrElse { Pair(0, it.message ?: "Network error") }
             }
             isSaving = false
-            if (duplicateRejected) {
-                onShowMessage("Already submitted for $selectedDate. Duplicate entry is not allowed.")
+            val (code, detail) = resultPair
+            if (code !in 200..299) {
+                onShowMessage(
+                    detail.ifBlank { "Could not save to server (HTTP $code). Please try again." }
+                )
                 return@launch
             }
             val updated = entries.toMutableMap().apply { put(selectedDate, toSave) }
