@@ -217,6 +217,30 @@ fun MainAppShell(
         return
     }
 
+    if (!networkError.isNullOrBlank()) {
+        AlertDialog(
+            onDismissRequest = onDismissError,
+            title = {
+                Text(
+                    text = "Notice",
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error
+                )
+            },
+            text = {
+                Text(
+                    text = networkError,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(onClick = onDismissError) {
+                    Text("OK")
+                }
+            }
+        )
+    }
+
     if (showDeleteAccountDialog && onDeleteAccount != null) {
         AlertDialog(
             onDismissRequest = { showDeleteAccountDialog = false },

@@ -594,21 +594,38 @@ class AuthViewModel(
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, networkError = null) }
+            var activeToken = withContext(ioDispatcher) { sessionStore.getAccessToken() }
             if (SupabaseClient.isConfigured && currentEmail.isNotBlank()) {
                 val verified = SupabaseClient.signInWithEmail(currentEmail, password)
                 if (verified.isFailure) {
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            networkError = "Incorrect password. Account was not deleted."
+                            networkError = "Wrong password! Your account was NOT deleted. Please enter the correct password and try again."
                         )
                     }
                     return@launch
                 }
+                val freshToken = verified.getOrNull()?.accessToken.orEmpty()
+                if (freshToken.isNotBlank()) {
+                    activeToken = freshToken
+                }
             }
-            val token = withContext(ioDispatcher) { sessionStore.getAccessToken() }
+            val deletedOnServer = if (SupabaseClient.isConfigured && activeToken.isNotBlank()) {
+                withContext(ioDispatcher) { RemoteSyncClient.deleteAccount(activeToken) }
+            } else {
+                true
+            }
+            if (!deletedOnServer) {
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        networkError = "Could not permanently delete account from server. Please check your internet connection and try again."
+                    )
+                }
+                return@launch
+            }
             withContext(ioDispatcher) {
-                RemoteSyncClient.deleteAccount(token)
                 sessionStore.clearSession()
             }
             if (context != null) {
@@ -620,7 +637,7 @@ class AuthViewModel(
                     isLoading = false,
                     networkError = null,
                     backStack = listOf(AuthRoute.LOGIN),
-                    infoMessage = "Account deleted."
+                    infoMessage = "Your account has been permanently deleted."
                 )
             }
         }

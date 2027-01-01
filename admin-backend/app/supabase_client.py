@@ -211,8 +211,17 @@ def delete_supabase_user_by_jwt(user_jwt: str) -> bool:
     client = get_supabase_admin()
     if client is None:
         return False
-    user_resp = client.auth.get_user(user_jwt)
+    auth_sb = create_supabase_auth_client()
+    if auth_sb is None:
+        return False
+    user_resp = auth_sb.auth.get_user(user_jwt)
     if not user_resp or not user_resp.user:
         return False
-    client.auth.admin.delete_user(user_resp.user.id)
+    uid = user_resp.user.id
+    for table_name, col_name in [("sadhana_progress_cards", "user_id"), ("user_profiles", "id")]:
+        try:
+            client.table(table_name).delete().eq(col_name, uid).execute()
+        except Exception:
+            pass
+    client.auth.admin.delete_user(uid)
     return True
