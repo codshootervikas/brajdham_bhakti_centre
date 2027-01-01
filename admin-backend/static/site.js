@@ -1024,11 +1024,15 @@ async function renderJapa() {
     state.spc.loadedRemote = true;
     try {
       const remote = await apiJson("/api/sadhana/progress");
+      const fresh = {};
       (remote.entries || []).forEach((e) => {
-        if (e.entry_date) state.spc.entries[e.entry_date] = e;
+        if (e.entry_date) fresh[e.entry_date] = e;
       });
-      spcSaveLocal(state.spc.entries);
-    } catch {}
+      state.spc.entries = fresh;
+      spcSaveLocal(fresh);
+    } catch (err) {
+      toast(err.message || "Could not load progress cards from server.");
+    }
   }
 
   const spc = state.spc;

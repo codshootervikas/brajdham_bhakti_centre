@@ -725,9 +725,12 @@ window.openUserDetailsModal = async (userId) => {
   const u = state.users.find(x => String(x.id) === String(userId)) || {};
   openModal(`Devotee Details: ${u.full_name || userId}`, `<div class="loading-state"><span class="spinner"></span><span>Loading details &amp; sadhana cards...</span></div>`);
   let cards = [];
+  let cardsError = "";
   try {
     cards = await api(`/api/admin/sadhana-cards?user_id=${encodeURIComponent(userId)}`);
-  } catch {}
+  } catch (err) {
+    cardsError = err.message || "Could not load progress cards.";
+  }
   $("#modal-body").innerHTML = `
     <div class="stack">
       <div class="card" style="padding:14px">
@@ -751,7 +754,7 @@ window.openUserDetailsModal = async (userId) => {
       </div>
       <div style="border-top:1px solid var(--border);padding-top:12px">
         <strong>Sadhana Progress Cards (${cards.length} days submitted)</strong>
-        ${cards.length === 0 ? `<p style="color:var(--muted);font-size:0.85rem">No progress cards submitted yet.</p>` : `
+        ${cardsError ? `<div class="error-banner" style="margin-top:8px">${escapeHtml(cardsError)}</div>` : cards.length === 0 ? `<p style="color:var(--muted);font-size:0.85rem">No progress cards submitted yet.</p>` : `
           <div class="table-wrap" style="margin-top:8px">
             <table>
               <thead><tr><th>Date</th><th>Score</th><th>Actions</th></tr></thead>

@@ -2617,9 +2617,12 @@ def admin_list_sadhana_cards(
                 if entry_date.strip():
                     q = q.eq("entry_date", entry_date.strip())
                 cards = q.execute().data or []
-            except Exception:
-                cards = []
-    if not cards:
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Could not read sadhana_progress_cards from Supabase. Ensure SQL migration 011_sadhana_progress_cards.sql is run. ({exc})",
+                )
+    else:
         sql = "SELECT * FROM sadhana_progress_cards WHERE 1=1"
         params: list[Any] = []
         if user_id.strip():

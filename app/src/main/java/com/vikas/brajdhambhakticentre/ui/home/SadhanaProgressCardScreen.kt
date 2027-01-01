@@ -242,10 +242,9 @@ fun SadhanaProgressCardScreen(
                 }
             }.getOrNull()
         }
-        if (remote != null && remote.isNotEmpty()) {
-            val merged = entries.toMutableMap().apply { putAll(remote) }
-            entries = merged
-            store.saveAll(merged)
+        if (remote != null) {
+            entries = remote
+            store.saveAll(remote)
         }
     }
 
