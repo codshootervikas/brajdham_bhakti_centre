@@ -360,24 +360,24 @@ class AuthViewModel(
                         throw IllegalStateException("Your account has been suspended. Please contact temple admin.")
                     }
 
+                    val resolvedProfile = if (!result.profile.registrationCompleted) {
+                        result.profile.copy(registrationCompleted = true)
+                    } else {
+                        result.profile
+                    }
                     withContext(ioDispatcher) {
                         sessionStore.saveSession(
-                            profile = result.profile,
+                            profile = resolvedProfile,
                             userId = result.userId,
                             accessToken = result.accessToken,
                             refreshToken = result.refreshToken
                         )
                     }
-                    val target = if (result.profile.registrationCompleted) {
-                        AuthRoute.WELCOME
-                    } else {
-                        AuthRoute.COMPLETE_REGISTRATION
-                    }
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            devotee = result.profile,
-                            backStack = listOf(target),
+                            devotee = resolvedProfile,
+                            backStack = listOf(AuthRoute.WELCOME),
                             networkError = null,
                             infoMessage = "Hare Krishna! Signed in successfully."
                         )
