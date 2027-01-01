@@ -31,12 +31,12 @@ def run_tests() -> None:
     with TestClient(app) as client:
         _seed_test_admins()
 
-        # 1. Serve Public User-Facing Website at / and Admin Panel at /admin
+        # 1. Serve Public User-Facing Website at / (clean — no public /admin links) and Admin Panel at /admin
         site_res = client.get("/")
         assert site_res.status_code == 200
         assert "Brajdham Bhakti Centre" in site_res.text
         assert "site.js" in site_res.text
-        assert "/admin" in site_res.text
+        assert "/admin" not in site_res.text
 
         res = client.get("/admin")
         assert res.status_code == 200

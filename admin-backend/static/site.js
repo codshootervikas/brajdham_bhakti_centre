@@ -148,9 +148,11 @@ function applySettings() {
 
   const chip = $("#sync-status-chip");
   const txt = $("#sync-status-text");
-  const isLive = state.sync?.source === "supabase";
-  chip.classList.toggle("live", isLive);
-  txt.textContent = isLive ? "Live • Supabase" : "Preview Mode";
+  if (chip && txt) {
+    const isLive = state.sync?.source === "supabase";
+    chip.classList.toggle("live", isLive);
+    txt.textContent = isLive ? "Live • Supabase" : "Preview Mode";
+  }
 }
 
 async function fetchLiveData(showFeedback = false) {
@@ -266,7 +268,6 @@ function renderHome() {
         </div>
         <div class="row">
           <button class="btn btn-outline btn-sm" onclick="siteRefreshContent()">↻ Refresh</button>
-          <a href="/admin" class="btn btn-ghost btn-sm">Admin Dashboard</a>
         </div>
       </div>
 
