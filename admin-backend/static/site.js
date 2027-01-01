@@ -1606,6 +1606,9 @@ function renderUserProfileView() {
             <button type="submit" class="btn btn-primary">Save Changes</button>
             <button type="button" class="btn btn-outline" id="web-logout-btn">Sign Out</button>
           </div>
+          <div style="border-top:1px solid var(--border);margin-top:14px;padding-top:12px">
+            <button type="button" class="btn btn-outline btn-sm" id="web-delete-acc-btn" style="color:var(--danger);border-color:rgba(185,28,28,0.4)">Delete Account</button>
+          </div>
         </form>
       </div>
     </div>
@@ -1629,6 +1632,55 @@ function renderUserProfileView() {
     logoutUserLocal();
     toast("Signed out");
     navigate("home");
+  });
+  $("#web-delete-acc-btn").addEventListener("click", () => {
+    openModal(
+      "Are you sure you want to delete your account?",
+      `
+        <form id="web-del-form" class="stack">
+          <p style="margin:0;color:var(--muted);font-size:0.88rem">
+            This action is permanent and cannot be undone. Enter your account password to confirm deletion.
+          </p>
+          <label>
+            <span>Account Password *</span>
+            <div class="input-with-action">
+              <input type="password" id="wdel-pass" required placeholder="Enter your account password" />
+              <button type="button" class="input-action-btn" data-toggle-pass="wdel-pass">Show</button>
+            </div>
+          </label>
+          <div id="wdel-error" class="banner-error hidden"></div>
+          <div class="row">
+            <button type="submit" class="btn btn-primary" style="background:var(--danger)">Delete Permanently</button>
+            <button type="button" class="btn btn-outline" onclick="document.getElementById('site-modal-backdrop').classList.add('hidden')">Cancel</button>
+          </div>
+        </form>
+      `
+    );
+    wirePasswordToggles($("#site-modal-body"));
+    $("#web-del-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = $("#wdel-error");
+      errEl.classList.add("hidden");
+      const pw = $("#wdel-pass").value;
+      if (!pw) {
+        errEl.textContent = "Account password is required to delete.";
+        errEl.classList.remove("hidden");
+        return;
+      }
+      try {
+        await apiJson("/api/web/auth/delete-account", {
+          method: "POST",
+          body: JSON.stringify({ password: pw }),
+        });
+        closeModal();
+        logoutUserLocal();
+        toast("Your account has been permanently deleted.");
+        navigate("home");
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      }
+    });
   });
 }
 

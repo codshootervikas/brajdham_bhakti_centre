@@ -222,6 +222,10 @@ class WebLoginRequest(BaseModel):
     password: str
 
 
+class WebDeleteAccountRequest(BaseModel):
+    password: str
+
+
 class WebProfileUpdateRequest(BaseModel):
     full_name: str
     mobile_number: str = ""
@@ -2203,6 +2207,48 @@ def web_update_profile(
                 )
         sb.table("user_profiles").update(updates).eq("id", user_id).execute()
     return {"profile": {**profile, **updates}}
+
+
+@app.post("/api/web/auth/delete-account")
+def web_delete_account(
+    payload: WebDeleteAccountRequest,
+    authorization: str | None = Header(default=None),
+) -> dict[str, str]:
+    profile, user_id = _get_web_user_from_header(authorization)
+    if not payload.password:
+        raise HTTPException(status_code=400, detail="Please enter your account password to delete your account.")
+    email = str(profile.get("email", "")).strip()
+    if not email:
+        raise HTTPException(status_code=400, detail="Registered email not found for this account.")
+    auth_sb = create_supabase_auth_client()
+    sb = get_supabase_admin()
+    if auth_sb is None or sb is None:
+        raise HTTPException(status_code=503, detail="Authentication service unavailable.")
+    try:
+        verified = auth_sb.auth.sign_in_with_password({"email": email, "password": payload.password})
+        if not verified or not verified.session:
+            raise HTTPException(
+                status_code=401,
+                detail="Wrong password! Your account was NOT deleted. Please enter the correct password and try again.",
+            )
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=401,
+            detail="Wrong password! Your account was NOT deleted. Please enter the correct password and try again.",
+        )
+
+    for table_name, col_name in [("sadhana_progress_cards", "user_id"), ("user_profiles", "id")]:
+        try:
+            sb.table(table_name).delete().eq(col_name, user_id).execute()
+        except Exception:
+            pass
+    try:
+        sb.auth.admin.delete_user(user_id)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Could not permanently delete account: {exc}")
+    return {"status": "deleted", "message": "Your account has been permanently deleted."}
 
 
 @app.post("/api/web/auth/forgot-password")
