@@ -130,6 +130,7 @@ fun MainAppShell(
     var showNotificationsDialog by rememberSaveable { mutableStateOf(false) }
     var isEditingProfile by rememberSaveable { mutableStateOf(false) }
     var showLeaderboard by rememberSaveable { mutableStateOf(false) }
+    var showProgressCard by rememberSaveable { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
     var syncedContent by remember {
         mutableStateOf(ContentCacheManager(context).load())
@@ -186,14 +187,25 @@ fun MainAppShell(
 
     val unreadCount = notifications.count { it.isUnread }
 
-    BackHandler(enabled = showLeaderboard || isEditingProfile || selectedFeature != null || drawerState.isOpen || currentTab != MainTab.HOME) {
+    BackHandler(enabled = showProgressCard || showLeaderboard || isEditingProfile || selectedFeature != null || drawerState.isOpen || currentTab != MainTab.HOME) {
         when {
+            showProgressCard -> showProgressCard = false
             showLeaderboard -> showLeaderboard = false
             isEditingProfile -> isEditingProfile = false
             selectedFeature != null -> selectedFeature = null
             drawerState.isOpen -> scope.launch { drawerState.close() }
             currentTab != MainTab.HOME -> currentTab = MainTab.HOME
         }
+    }
+
+    if (showProgressCard) {
+        SadhanaProgressCardScreen(
+            userId = devotee.userId,
+            userName = devotee.spiritualName.ifBlank { devotee.fullName.ifBlank { "Devotee" } },
+            onBack = { showProgressCard = false },
+            onShowMessage = onShowSnackbar
+        )
+        return
     }
 
     if (showLeaderboard) {
@@ -486,7 +498,8 @@ fun MainAppShell(
                                 onAnnouncementClick = { currentTab = MainTab.EVENTS },
                                 syncedContent = syncedContent,
                                 isRefreshing = isRefreshing,
-                                onRefresh = { refreshContent() }
+                                onRefresh = { refreshContent() },
+                                onOpenLeaderboard = { showLeaderboard = true }
                             )
                         }
 
@@ -506,7 +519,8 @@ fun MainAppShell(
                                 onToggleKirtanHearing = { kirtanDone = !kirtanDone },
                                 onToggleSevaOffered = { sevaDone = !sevaDone },
                                 onOpenJapaCounter = { selectedFeature = SpiritualFeatureId.JAPA_COUNTER },
-                                onOpenLeaderboard = { showLeaderboard = true }
+                                onOpenLeaderboard = { showLeaderboard = true },
+                                onOpenProgressCard = { showProgressCard = true }
                             )
                         }
 

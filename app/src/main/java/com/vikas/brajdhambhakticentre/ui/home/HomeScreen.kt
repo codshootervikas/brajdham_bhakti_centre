@@ -88,7 +88,8 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
     syncedContent: SyncedMobileContent? = null,
     isRefreshing: Boolean = false,
-    onRefresh: () -> Unit = {}
+    onRefresh: () -> Unit = {},
+    onOpenLeaderboard: () -> Unit = {}
 ) {
     val devoteeName = devotee.spiritualName.ifBlank {
         devotee.fullName.ifBlank { "Devotee" }
@@ -229,6 +230,52 @@ fun HomeScreen(
                                     onOpenJapaCounter = { onFeatureClick(SpiritualFeatureId.JAPA_COUNTER) },
                                     onOpenSadhanaTab = { onOpenTab(MainTab.SADHANA) }
                                 )
+                                Card(
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color(0xFF132A42)),
+                                    border = BorderStroke(1.5.dp, Color(0xFFC8942C)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onOpenLeaderboard() }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "BRAJDHAM BHAKTI CENTRE",
+                                                color = Color(0xFFF0C975),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                            )
+                                            Text(
+                                                text = "2026 Annual Ranking Leaderboard",
+                                                color = Color.White,
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                            )
+                                            Text(
+                                                text = "Top 5 & all 23 devotees • Photos & Scores",
+                                                color = Color.White.copy(alpha = 0.82f),
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = Color(0xFFC8942C)
+                                        ) {
+                                            Text(
+                                                text = "View →",
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
 

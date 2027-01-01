@@ -241,6 +241,23 @@ class LeaderboardEntryPayload(BaseModel):
     avatar_url: str = ""
 
 
+class SadhanaProgressCardPayload(BaseModel):
+    entry_date: str
+    get_up: int
+    prev_sleep: int
+    day_sleep: int
+    taking_bath: int
+    japa_attendance: int
+    rounds_by_730: int
+    total_rounds: int
+    completion_16_time: int
+    book_reading: int
+    lecture_hearing: int
+    self_study: int
+    same_day_filled: int
+    ramayan_9pm: int
+
+
 # ---------- Admin Auth & RBAC ----------
 
 def _ensure_supabase_auth_admin(sb: Any, email: str, full_name: str) -> str | None:
@@ -2430,6 +2447,130 @@ def admin_delete_leaderboard_entry(
     with get_db() as conn:
         conn.execute("DELETE FROM leaderboard_entries WHERE id = ?", (entry_id,))
     return {"status": "deleted"}
+
+
+# ---------- Daily Sadhana Progress Cards ----------
+
+def _calc_sadhana_total(p: SadhanaProgressCardPayload) -> int:
+    for field in ("get_up", "prev_sleep", "day_sleep", "rounds_by_730", "total_rounds", "completion_16_time", "book_reading", "lecture_hearing", "self_study"):
+        v = getattr(p, field)
+        if v < 0 or v > 5:
+            raise HTTPException(status_code=400, detail=f"{field} must be between 0 and 5")
+    for field in ("taking_bath", "japa_attendance", "same_day_filled", "ramayan_9pm"):
+        v = getattr(p, field)
+        if v not in (0, 5):
+            raise HTTPException(status_code=400, detail=f"{field} must be 0 or 5")
+    return (
+        p.get_up + p.prev_sleep + p.day_sleep + p.taking_bath + p.japa_attendance
+        + p.rounds_by_730 + p.total_rounds + p.completion_16_time + p.book_reading
+        + p.lecture_hearing + p.self_study + p.same_day_filled + p.ramayan_9pm
+    )
+
+
+@app.get("/api/sadhana/progress")
+def get_sadhana_progress(
+    month: str = Query(default=""),
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _, user_id = _get_web_user_from_header(authorization)
+    rows: list[dict[str, Any]] = []
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            try:
+                q = sb.table("sadhana_progress_cards").select("*").eq("user_id", user_id).order("entry_date", desc=True)
+                rows = q.execute().data or []
+            except Exception:
+                rows = []
+    if not rows:
+        with get_db() as conn:
+            rows = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM sadhana_progress_cards WHERE user_id = ? ORDER BY entry_date DESC",
+                    (user_id,),
+                ).fetchall()
+            ]
+    if month and len(month) == 7:
+        rows = [r for r in rows if str(r.get("entry_date", "")).startswith(month)]
+    total_score = sum(int(r.get("total_score", 0)) for r in rows)
+    days_filled = len(rows)
+    avg_score = round(total_score / days_filled, 1) if days_filled > 0 else 0.0
+    return {
+        "user_id": user_id,
+        "days_filled": days_filled,
+        "total_score": total_score,
+        "max_score_per_day": 65,
+        "avg_score": avg_score,
+        "entries": rows,
+    }
+
+
+@app.post("/api/sadhana/progress")
+def save_sadhana_progress(
+    payload: SadhanaProgressCardPayload,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _, user_id = _get_web_user_from_header(authorization)
+    total = _calc_sadhana_total(payload)
+    date_str = payload.entry_date.strip()[:10]
+    if len(date_str) != 10:
+        raise HTTPException(status_code=400, detail="entry_date must be YYYY-MM-DD")
+
+    record = {
+        "user_id": user_id,
+        "entry_date": date_str,
+        "get_up": payload.get_up,
+        "prev_sleep": payload.prev_sleep,
+        "day_sleep": payload.day_sleep,
+        "taking_bath": payload.taking_bath,
+        "japa_attendance": payload.japa_attendance,
+        "rounds_by_730": payload.rounds_by_730,
+        "total_rounds": payload.total_rounds,
+        "completion_16_time": payload.completion_16_time,
+        "book_reading": payload.book_reading,
+        "lecture_hearing": payload.lecture_hearing,
+        "self_study": payload.self_study,
+        "same_day_filled": payload.same_day_filled,
+        "ramayan_9pm": payload.ramayan_9pm,
+    }
+
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            try:
+                sb.table("sadhana_progress_cards").upsert(record, on_conflict="user_id,entry_date").execute()
+                return {"status": "saved", "entry_date": date_str, "total_score": total, "max_score": 65, "source": "supabase"}
+            except Exception as exc:
+                # Fall through to SQLite if table isn't migrated yet
+                pass
+
+    with get_db() as conn:
+        conn.execute(
+            """
+            INSERT INTO sadhana_progress_cards (
+                user_id, entry_date, get_up, prev_sleep, day_sleep, taking_bath, japa_attendance,
+                rounds_by_730, total_rounds, completion_16_time, book_reading, lecture_hearing,
+                self_study, same_day_filled, ramayan_9pm, total_score, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, entry_date) DO UPDATE SET
+                get_up=excluded.get_up, prev_sleep=excluded.prev_sleep, day_sleep=excluded.day_sleep,
+                taking_bath=excluded.taking_bath, japa_attendance=excluded.japa_attendance,
+                rounds_by_730=excluded.rounds_by_730, total_rounds=excluded.total_rounds,
+                completion_16_time=excluded.completion_16_time, book_reading=excluded.book_reading,
+                lecture_hearing=excluded.lecture_hearing, self_study=excluded.self_study,
+                same_day_filled=excluded.same_day_filled, ramayan_9pm=excluded.ramayan_9pm,
+                total_score=excluded.total_score, updated_at=excluded.updated_at
+            """,
+            (
+                user_id, date_str, payload.get_up, payload.prev_sleep, payload.day_sleep,
+                payload.taking_bath, payload.japa_attendance, payload.rounds_by_730,
+                payload.total_rounds, payload.completion_16_time, payload.book_reading,
+                payload.lecture_hearing, payload.self_study, payload.same_day_filled,
+                payload.ramayan_9pm, total, utc_now_iso(),
+            ),
+        )
+    return {"status": "saved", "entry_date": date_str, "total_score": total, "max_score": 65, "source": "local"}
 
 
 # ---------- Static Web Site & Admin Panel Serving ----------

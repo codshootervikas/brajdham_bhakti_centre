@@ -192,6 +192,28 @@ def init_db() -> None:
                 avatar_url TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS sadhana_progress_cards (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL,
+                entry_date TEXT NOT NULL,
+                get_up INTEGER NOT NULL,
+                prev_sleep INTEGER NOT NULL,
+                day_sleep INTEGER NOT NULL,
+                taking_bath INTEGER NOT NULL,
+                japa_attendance INTEGER NOT NULL,
+                rounds_by_730 INTEGER NOT NULL,
+                total_rounds INTEGER NOT NULL,
+                completion_16_time INTEGER NOT NULL,
+                book_reading INTEGER NOT NULL,
+                lecture_hearing INTEGER NOT NULL,
+                self_study INTEGER NOT NULL,
+                same_day_filled INTEGER NOT NULL,
+                ramayan_9pm INTEGER NOT NULL,
+                total_score INTEGER NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(user_id, entry_date)
+            );
             """
         )
 
