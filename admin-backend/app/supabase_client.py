@@ -163,6 +163,17 @@ def fetch_supabase_mobile_sync() -> dict[str, Any] | None:
         ),
         [],
     )
+    leaderboard = _safe_query(
+        lambda: (
+            client.table("leaderboard_entries")
+            .select("id,year,devotee_name,total_score,recorded_days,total_days,annual_percentage,avatar_url")
+            .eq("year", 2026)
+            .order("total_score", desc=True)
+            .execute()
+            .data
+        ),
+        [],
+    )
 
     return {
         "source": "supabase",
@@ -175,6 +186,7 @@ def fetch_supabase_mobile_sync() -> dict[str, Any] | None:
         "events": events,
         "announcements": announcements,
         "books": books,
+        "leaderboard": leaderboard,
     }
 
 

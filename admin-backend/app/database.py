@@ -181,6 +181,17 @@ def init_db() -> None:
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS leaderboard_entries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                year INTEGER NOT NULL DEFAULT 2026,
+                devotee_name TEXT NOT NULL,
+                total_score INTEGER NOT NULL DEFAULT 0,
+                recorded_days INTEGER NOT NULL DEFAULT 0,
+                total_days INTEGER NOT NULL DEFAULT 365,
+                avatar_url TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
+            );
             """
         )
 
@@ -414,4 +425,38 @@ def seed_initial_data(conn: sqlite3.Connection) -> None:
         conn.execute(
             "INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)",
             (k, v),
+        )
+
+    # 8. Seed 2026 Annual Ranking Leaderboard (23 members)
+    if conn.execute("SELECT COUNT(*) FROM leaderboard_entries WHERE year = 2026").fetchone()[0] == 0:
+        conn.executemany(
+            """
+            INSERT INTO leaderboard_entries (year, devotee_name, total_score, recorded_days, total_days, avatar_url, updated_at)
+            VALUES (?, ?, ?, ?, ?, '', ?)
+            """,
+            [
+                (2026, "HG Radha Mohan Prabhu", 25881, 354, 365, now),
+                (2026, "HG Mohini Radha Mataji", 25077, 324, 365, now),
+                (2026, "HG Hemangi Priya Mataji", 21617, 326, 365, now),
+                (2026, "HG Prema Vinodini Mataji", 14895, 235, 365, now),
+                (2026, "Jyoti", 14205, 355, 365, now),
+                (2026, "Sangeeta", 6440, 110, 365, now),
+                (2026, "HG Mayapur Lila Mataji", 6159, 146, 365, now),
+                (2026, "Charu", 5881, 112, 365, now),
+                (2026, "HG Divya Dham Prabhu", 4248, 99, 365, now),
+                (2026, "Vikas", 3836, 49, 365, now),
+                (2026, "Prashant", 2611, 71, 365, now),
+                (2026, "HG Shivanand Prabhu", 2294, 35, 365, now),
+                (2026, "HG Vraj Kishor Prabhu", 2123, 32, 365, now),
+                (2026, "Mansi", 1635, 27, 365, now),
+                (2026, "Pragya", 1410, 29, 365, now),
+                (2026, "HG Nand Nandan Prabhu", 1366, 24, 365, now),
+                (2026, "Kartik Sharma", 586, 13, 365, now),
+                (2026, "Honey", 551, 8, 365, now),
+                (2026, "Aarti", 482, 13, 365, now),
+                (2026, "Sujata", 373, 7, 365, now),
+                (2026, "Urvashi", 191, 3, 365, now),
+                (2026, "Kavya Sharma", 78, 2, 365, now),
+                (2026, "Nicoletta", 69, 1, 365, now),
+            ],
         )

@@ -155,7 +155,12 @@ function applySettings() {
 
 async function fetchLiveData(showFeedback = false) {
   try {
-    state.sync = await apiJson("/api/mobile/sync", { _noAuth: true });
+    const [syncData, lbData] = await Promise.all([
+      apiJson("/api/mobile/sync", { _noAuth: true }),
+      apiJson("/api/leaderboard?year=2026", { _noAuth: true }).catch(() => ({ entries: [] })),
+    ]);
+    state.sync = syncData;
+    state.leaderboard = lbData.entries || syncData.leaderboard || [];
     applySettings();
     if (showFeedback) toast("Content refreshed from backend");
   } catch (err) {
@@ -222,6 +227,7 @@ function renderCurrentView() {
   }
   if (state.view === "home") renderHome();
   else if (state.view === "explore") renderExplore();
+  else if (state.view === "leaderboard") renderLeaderboard();
   else if (state.view === "courses") renderCourses();
   else if (state.view === "course-detail") renderCourseDetail(state.subId);
   else if (state.view === "education") renderEducation();
@@ -373,6 +379,27 @@ function renderHome() {
           </div>
         </div>
       </section>
+
+      <!-- 2026 Top 5 Annual Ranking Preview -->
+      ${(state.leaderboard || []).length > 0 ? `
+        <section class="section-block">
+          <div class="lb-shell">
+            <div class="lb-banner">
+              <div class="lb-eyebrow">Brajdham Bhakti Centre</div>
+              <h2 class="serif">2026 Top 5 Annual Ranking</h2>
+              <p>Progress Card • ${(state.leaderboard || []).length} members • January–December 2026</p>
+            </div>
+            <div class="lb-body">
+              <div class="lb-top5">
+                ${state.leaderboard.slice(0, 5).map(lbPodiumCardHtml).join("")}
+              </div>
+              <div style="text-align:center">
+                <button class="btn btn-primary" onclick="siteNavigate('leaderboard')">View Full ${(state.leaderboard || []).length}-Member Leaderboard →</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      ` : ""}
 
       <!-- Featured Courses -->
       <section class="section-block">
@@ -634,6 +661,111 @@ function renderExplore() {
   $("#explore-search-input")?.addEventListener("input", (e) => {
     state.exploreSearch = e.target.value;
     renderExplore();
+  });
+}
+
+function lbInitials(name) {
+  const cleaned = String(name || "D").replace(/^HG\s+/i, "").trim();
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  return parts.length >= 2 ? (parts[0][0] + parts[1][0]).toUpperCase() : (cleaned[0] || "D").toUpperCase();
+}
+
+function lbPodiumCardHtml(e) {
+  const rClass = e.rank <= 5 ? `r${e.rank}` : "";
+  const pct = Number(e.annual_percentage || 0).toFixed(2);
+  const barWidth = Math.max(2, Math.min(100, Number(e.annual_percentage || 0)));
+  return `
+    <div class="lb-podium-card ${rClass}">
+      <div class="lb-rank-badge ${rClass}">#${e.rank}</div>
+      <div class="lb-avatar">${e.avatar_url ? `<img src="${esc(e.avatar_url)}" alt="${esc(e.devotee_name)}" />` : esc(lbInitials(e.devotee_name))}</div>
+      <div class="lb-podium-main">
+        <div class="lb-podium-top">
+          <strong>${esc(e.devotee_name)}</strong>
+          <span class="lb-pct">${pct}%</span>
+        </div>
+        <div class="lb-bar-track"><div class="lb-bar-fill ${rClass}" style="width:${barWidth}%"></div></div>
+        <div class="between" style="font-size:0.8rem">
+          <span><strong>Total score:</strong> ${Number(e.total_score || 0).toLocaleString("en-IN")}</span>
+          <span class="lb-days-pill">${e.recorded_days} / ${e.total_days} recorded days</span>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderLeaderboard() {
+  const all = state.leaderboard || [];
+  const q = (state.lbSearch || "").toLowerCase();
+  const filtered = all.filter((e) => !q || String(e.devotee_name || "").toLowerCase().includes(q));
+  const top5 = all.slice(0, 5);
+
+  $("#app-main").innerHTML = `
+    <div class="container">
+      ${backBar("Back to Home")}
+      <div class="lb-shell">
+        <div class="lb-banner">
+          <div class="lb-eyebrow">Brajdham Bhakti Centre</div>
+          <h2 class="serif">2026 Annual Ranking</h2>
+          <p>Progress Card • ${all.length} members • January–December 2026</p>
+        </div>
+        <div class="lb-body">
+          ${top5.length > 0 ? `
+            <h3 class="serif" style="margin:0 0 12px;font-size:1.5rem">Top 5 Annual Ranking</h3>
+            <div class="lb-top5">
+              ${top5.map(lbPodiumCardHtml).join("")}
+            </div>
+          ` : ""}
+
+          <div class="between" style="margin:8px 0 12px">
+            <h3 class="serif" style="margin:0;font-size:1.5rem">All Members (${filtered.length})</h3>
+            <input type="search" id="lb-search-input" style="max-width:280px" value="${esc(state.lbSearch || "")}" placeholder="Search devotee name..." />
+          </div>
+
+          <div class="lb-table-wrap">
+            <table class="lb-table">
+              <thead>
+                <tr>
+                  <th>Rank</th>
+                  <th>Name</th>
+                  <th style="min-width:170px">Annual Performance</th>
+                  <th>Annual %</th>
+                  <th>Total Score</th>
+                  <th>Recorded Days</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${filtered.length === 0 ? `<tr><td colspan="6" style="color:var(--muted);text-align:center;padding:24px">No matching devotees found.</td></tr>` : filtered.map((e) => {
+                  const rowClass = e.rank <= 3 ? `top${e.rank}` : "";
+                  const rClass = e.rank <= 3 ? `r${e.rank}` : "";
+                  const pct = Number(e.annual_percentage || 0).toFixed(2);
+                  const barWidth = Math.max(2, Math.min(100, Number(e.annual_percentage || 0)));
+                  return `
+                    <tr class="${rowClass}">
+                      <td><span class="lb-rank-badge ${rClass}" style="min-width:30px;height:26px;font-size:0.78rem">${e.rank}</span></td>
+                      <td><strong>${esc(e.devotee_name)}</strong></td>
+                      <td><div class="lb-bar-track" style="margin:0"><div class="lb-bar-fill ${rClass}" style="width:${barWidth}%"></div></div></td>
+                      <td><strong>${pct}%</strong></td>
+                      <td>${Number(e.total_score || 0).toLocaleString("en-IN")}</td>
+                      <td><span class="lb-days-pill soft">${e.recorded_days} / ${e.total_days}</span></td>
+                    </tr>
+                  `;
+                }).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="lb-footer">
+          <strong>Annual % = Total Score ÷ 365 days</strong>
+          <div>Unrecorded days count as zero. Latest duplicate entry retained; 6 invalid-year entries excluded.</div>
+          <div>Source: brajdham.iskconaligarh.com/p/2026-annual-report.html</div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  $("#lb-search-input")?.addEventListener("input", (e) => {
+    state.lbSearch = e.target.value;
+    renderLeaderboard();
   });
 }
 
@@ -1252,7 +1384,7 @@ async function boot() {
   }
 
   const parts = window.location.hash.replace(/^#/, "").split("/");
-  const validViews = ["home", "explore", "courses", "course-detail", "education", "events", "sadhana", "japa", "profile", "account"];
+  const validViews = ["home", "explore", "leaderboard", "courses", "course-detail", "education", "events", "sadhana", "japa", "profile", "account"];
   if (parts[0] && validViews.includes(parts[0])) {
     state.view = parts[0];
     state.subId = parts[1] || null;

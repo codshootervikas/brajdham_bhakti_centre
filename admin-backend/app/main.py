@@ -232,6 +232,15 @@ class WebProfileUpdateRequest(BaseModel):
     preferred_language: str = "English"
 
 
+class LeaderboardEntryPayload(BaseModel):
+    year: int = 2026
+    devotee_name: str
+    total_score: int
+    recorded_days: int
+    total_days: int = 365
+    avatar_url: str = ""
+
+
 # ---------- Admin Auth & RBAC ----------
 
 def _ensure_supabase_auth_admin(sb: Any, email: str, full_name: str) -> str | None:
@@ -2261,6 +2270,166 @@ def web_register_event(event_id: int, payload: MobileEventRegisterPayload) -> di
                 raise HTTPException(status_code=400, detail=f"Could not register for event: {exc}")
 
     return mobile_register_event(event_id, payload)
+
+
+# ---------- Leaderboard (2026 Annual Ranking) ----------
+
+def _format_leaderboard(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    sorted_rows = sorted(rows, key=lambda r: int(r.get("total_score", 0)), reverse=True)
+    out = []
+    for idx, r in enumerate(sorted_rows, start=1):
+        score = int(r.get("total_score", 0))
+        total_days = max(1, int(r.get("total_days", 365)))
+        pct = round(score / total_days, 2)
+        out.append(
+            {
+                "id": r.get("id"),
+                "year": int(r.get("year", 2026)),
+                "rank": idx,
+                "devotee_name": r.get("devotee_name", ""),
+                "total_score": score,
+                "recorded_days": int(r.get("recorded_days", 0)),
+                "total_days": total_days,
+                "annual_percentage": pct,
+                "avatar_url": r.get("avatar_url", "") or "",
+            }
+        )
+    return out
+
+
+@app.get("/api/leaderboard")
+def get_public_leaderboard(year: int = Query(default=2026)) -> dict[str, Any]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            try:
+                rows = (
+                    sb.table("leaderboard_entries")
+                    .select("id,year,devotee_name,total_score,recorded_days,total_days,avatar_url")
+                    .eq("year", year)
+                    .order("total_score", desc=True)
+                    .execute()
+                    .data
+                    or []
+                )
+                if rows:
+                    return {
+                        "year": year,
+                        "source": "supabase",
+                        "count": len(rows),
+                        "entries": _format_leaderboard(rows),
+                    }
+            except Exception:
+                pass
+
+    with get_db() as conn:
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, year, devotee_name, total_score, recorded_days, total_days, avatar_url FROM leaderboard_entries WHERE year = ? ORDER BY total_score DESC",
+                (year,),
+            ).fetchall()
+        ]
+    return {
+        "year": year,
+        "source": "local_seed",
+        "count": len(rows),
+        "entries": _format_leaderboard(rows),
+    }
+
+
+@app.get("/api/admin/leaderboard")
+def admin_get_leaderboard(
+    year: int = Query(default=2026),
+    _: dict = Depends(require_permission("dashboard", "view")),
+) -> dict[str, Any]:
+    return get_public_leaderboard(year=year)
+
+
+@app.post("/api/admin/leaderboard")
+def admin_create_leaderboard_entry(
+    payload: LeaderboardEntryPayload,
+    admin: dict = Depends(require_permission("home", "create")),
+) -> dict[str, Any]:
+    name = payload.devotee_name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Devotee name is required")
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            try:
+                res = sb.table("leaderboard_entries").insert(
+                    {
+                        "year": payload.year,
+                        "devotee_name": name,
+                        "total_score": payload.total_score,
+                        "recorded_days": payload.recorded_days,
+                        "total_days": max(1, payload.total_days),
+                        "avatar_url": payload.avatar_url.strip(),
+                    }
+                ).execute().data or []
+                log_audit(admin["email"], admin["role"], "CREATE", "leaderboard", name, f"Added score {payload.total_score}")
+                return res[0] if res else {"status": "created"}
+            except Exception:
+                pass
+    with get_db() as conn:
+        cur = conn.execute(
+            "INSERT INTO leaderboard_entries (year, devotee_name, total_score, recorded_days, total_days, avatar_url, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (payload.year, name, payload.total_score, payload.recorded_days, max(1, payload.total_days), payload.avatar_url.strip(), utc_now_iso()),
+        )
+        new_id = cur.lastrowid
+    log_audit(admin["email"], admin["role"], "CREATE", "leaderboard", str(new_id), f"Added {name} ({payload.total_score})")
+    return {"id": new_id, "status": "created"}
+
+
+@app.put("/api/admin/leaderboard/{entry_id}")
+def admin_update_leaderboard_entry(
+    entry_id: int,
+    payload: LeaderboardEntryPayload,
+    admin: dict = Depends(require_permission("home", "edit")),
+) -> dict[str, Any]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            try:
+                sb.table("leaderboard_entries").update(
+                    {
+                        "devotee_name": payload.devotee_name.strip(),
+                        "total_score": payload.total_score,
+                        "recorded_days": payload.recorded_days,
+                        "total_days": max(1, payload.total_days),
+                        "avatar_url": payload.avatar_url.strip(),
+                    }
+                ).eq("id", entry_id).execute()
+                log_audit(admin["email"], admin["role"], "UPDATE", "leaderboard", str(entry_id), f"Updated {payload.devotee_name} ({payload.total_score})")
+                return {"status": "updated"}
+            except Exception:
+                pass
+    with get_db() as conn:
+        conn.execute(
+            "UPDATE leaderboard_entries SET devotee_name = ?, total_score = ?, recorded_days = ?, total_days = ?, avatar_url = ?, updated_at = ? WHERE id = ?",
+            (payload.devotee_name.strip(), payload.total_score, payload.recorded_days, max(1, payload.total_days), payload.avatar_url.strip(), utc_now_iso(), entry_id),
+        )
+    return {"status": "updated"}
+
+
+@app.delete("/api/admin/leaderboard/{entry_id}")
+def admin_delete_leaderboard_entry(
+    entry_id: int,
+    admin: dict = Depends(require_permission("home", "delete")),
+) -> dict[str, str]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            try:
+                sb.table("leaderboard_entries").delete().eq("id", entry_id).execute()
+                log_audit(admin["email"], admin["role"], "DELETE", "leaderboard", str(entry_id), "Deleted leaderboard entry")
+                return {"status": "deleted"}
+            except Exception:
+                pass
+    with get_db() as conn:
+        conn.execute("DELETE FROM leaderboard_entries WHERE id = ?", (entry_id,))
+    return {"status": "deleted"}
 
 
 # ---------- Static Web Site & Admin Panel Serving ----------

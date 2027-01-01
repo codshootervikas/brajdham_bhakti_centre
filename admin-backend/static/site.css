@@ -72,6 +72,92 @@
 }
 [data-theme="dark"] .explore-pill { background: #14384e; color: #b7e1fa; }
 
+/* 2026 Annual Ranking Leaderboard */
+.lb-banner {
+  background: linear-gradient(135deg, #132a42, #1c3d5e);
+  color: #fff; border-radius: 22px 22px 0 0; padding: 28px 24px; text-align: center;
+  border-bottom: 3px solid #d49a2a;
+}
+.lb-eyebrow {
+  font-size: 0.78rem; font-weight: 800; letter-spacing: 0.14em; color: #f0c975;
+  text-transform: uppercase; margin-bottom: 4px;
+}
+.lb-banner h2 { margin: 0; font-size: clamp(1.7rem, 3.5vw, 2.5rem); color: #fff; }
+.lb-banner p { margin: 6px 0 0; font-size: 0.88rem; color: rgba(255, 255, 255, 0.84); }
+
+.lb-shell {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 22px;
+  overflow: hidden; box-shadow: var(--shadow); margin-bottom: 24px;
+}
+.lb-body { padding: 20px; }
+.lb-top5 { display: flex; flex-direction: column; gap: 12px; margin-bottom: 24px; }
+.lb-podium-card {
+  border-radius: 16px; padding: 14px 16px; display: flex; align-items: center; gap: 14px;
+  border: 1px solid var(--border); background: var(--surface-alt);
+}
+.lb-podium-card.r1 { background: #f8ead0; border-color: #e4c177; color: #1b2838; }
+.lb-podium-card.r2 { background: #e8eef3; border-color: #c2d0dc; color: #1b2838; }
+.lb-podium-card.r3 { background: #f4e4d6; border-color: #dfc0a6; color: #1b2838; }
+.lb-podium-card.r4, .lb-podium-card.r5 { background: #f1f4f6; border-color: #d6dee4; color: #1b2838; }
+[data-theme="dark"] .lb-podium-card.r1 { background: rgba(212, 154, 42, 0.18); color: var(--text); }
+[data-theme="dark"] .lb-podium-card.r2 { background: rgba(148, 163, 184, 0.16); color: var(--text); }
+[data-theme="dark"] .lb-podium-card.r3 { background: rgba(180, 105, 62, 0.18); color: var(--text); }
+[data-theme="dark"] .lb-podium-card.r4, [data-theme="dark"] .lb-podium-card.r5 { background: var(--surface-alt); color: var(--text); }
+
+.lb-rank-badge {
+  min-width: 38px; height: 30px; border-radius: 8px;
+  display: grid; place-items: center; font-weight: 800; font-size: 0.86rem; color: #fff;
+  background: #467396; flex-shrink: 0;
+}
+.lb-rank-badge.r1 { background: #c8942c; }
+.lb-rank-badge.r2 { background: #6b859e; }
+.lb-rank-badge.r3 { background: #b4693e; }
+
+.lb-avatar {
+  width: 46px; height: 46px; border-radius: 50%; background: #dfe8ee; color: #2b455a;
+  display: grid; place-items: center; font-weight: 800; font-size: 0.95rem;
+  border: 2px solid rgba(255, 255, 255, 0.8); overflow: hidden; flex-shrink: 0;
+}
+.lb-avatar img { width: 100%; height: 100%; object-fit: cover; }
+
+.lb-podium-main { flex: 1; min-width: 0; }
+.lb-podium-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.lb-podium-top strong { font-size: 1.05rem; }
+.lb-pct { font-size: 1.1rem; font-weight: 800; }
+
+.lb-bar-track {
+  width: 100%; height: 10px; border-radius: 999px; background: rgba(19, 42, 66, 0.12);
+  overflow: hidden; margin: 7px 0;
+}
+.lb-bar-fill { height: 100%; border-radius: 999px; background: #467396; }
+.lb-bar-fill.r1 { background: #c8942c; }
+.lb-bar-fill.r2 { background: #738da6; }
+.lb-bar-fill.r3 { background: #b4693e; }
+
+.lb-days-pill {
+  background: #106a4a; color: #fff; font-size: 0.72rem; font-weight: 700;
+  padding: 3px 10px; border-radius: 999px; white-space: nowrap;
+}
+.lb-days-pill.soft { background: #d4f0e4; color: #0e5a3f; }
+[data-theme="dark"] .lb-days-pill.soft { background: rgba(21, 128, 61, 0.25); color: #7ae5aa; }
+
+.lb-table-wrap { overflow-x: auto; }
+.lb-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+.lb-table th {
+  text-align: left; padding: 10px 12px; font-size: 0.72rem; letter-spacing: 0.05em;
+  text-transform: uppercase; color: var(--muted); border-bottom: 1.5px solid var(--border);
+}
+.lb-table td { padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.lb-table tr.top1 { background: rgba(212, 154, 42, 0.14); }
+.lb-table tr.top2 { background: rgba(148, 163, 184, 0.12); }
+.lb-table tr.top3 { background: rgba(180, 105, 62, 0.12); }
+
+.lb-footer {
+  background: #132a42; color: rgba(255, 255, 255, 0.82); padding: 16px 22px; font-size: 0.78rem;
+  border-top: 3px solid #d49a2a;
+}
+.lb-footer strong { color: #fff; font-size: 0.86rem; display: block; margin-bottom: 4px; }
+
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
 body {

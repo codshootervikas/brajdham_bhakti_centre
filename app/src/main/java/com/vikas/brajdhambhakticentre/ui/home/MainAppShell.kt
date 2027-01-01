@@ -129,6 +129,7 @@ fun MainAppShell(
 
     var showNotificationsDialog by rememberSaveable { mutableStateOf(false) }
     var isEditingProfile by rememberSaveable { mutableStateOf(false) }
+    var showLeaderboard by rememberSaveable { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
     var syncedContent by remember {
         mutableStateOf(ContentCacheManager(context).load())
@@ -185,13 +186,19 @@ fun MainAppShell(
 
     val unreadCount = notifications.count { it.isUnread }
 
-    BackHandler(enabled = isEditingProfile || selectedFeature != null || drawerState.isOpen || currentTab != MainTab.HOME) {
+    BackHandler(enabled = showLeaderboard || isEditingProfile || selectedFeature != null || drawerState.isOpen || currentTab != MainTab.HOME) {
         when {
+            showLeaderboard -> showLeaderboard = false
             isEditingProfile -> isEditingProfile = false
             selectedFeature != null -> selectedFeature = null
             drawerState.isOpen -> scope.launch { drawerState.close() }
             currentTab != MainTab.HOME -> currentTab = MainTab.HOME
         }
+    }
+
+    if (showLeaderboard) {
+        LeaderboardScreen(onBack = { showLeaderboard = false })
+        return
     }
 
     if (isEditingProfile) {
@@ -498,7 +505,8 @@ fun MainAppShell(
                                 onToggleGitaReading = { gitaDone = !gitaDone },
                                 onToggleKirtanHearing = { kirtanDone = !kirtanDone },
                                 onToggleSevaOffered = { sevaDone = !sevaDone },
-                                onOpenJapaCounter = { selectedFeature = SpiritualFeatureId.JAPA_COUNTER }
+                                onOpenJapaCounter = { selectedFeature = SpiritualFeatureId.JAPA_COUNTER },
+                                onOpenLeaderboard = { showLeaderboard = true }
                             )
                         }
 
