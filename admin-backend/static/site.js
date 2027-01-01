@@ -960,8 +960,104 @@ window.openEventRegModal = (eventId, title) => {
   });
 };
 
-// ---------- Interactive Japa Counter ----------
-function renderJapa() {
+// ---------- Interactive Japa Counter + Daily Sadhana Progress Card ----------
+const SPC_QUESTIONS = [
+  { key: "get_up", title: "1. Get up *", rubric: "By 4:30am - 5; 4:31–4:45am - 4; 4:46–5am - 3; 5:01–5:15am - 2; 5:16–5:30am - 1; After 5:31am - 0", opts: [0, 1, 2, 3, 4, 5] },
+  { key: "prev_sleep", title: "2. Previous Night Sleep time *", rubric: "By 10pm - 5; 10:01–10:15pm - 4; 10:16–10:30pm - 3; 10:31–10:45pm - 2; 10:46–11pm - 1; After 11:01pm - 0", opts: [0, 1, 2, 3, 4, 5] },
+  { key: "day_sleep", title: "3. Day Sleeping time *", rubric: "Below 45mins - 5; 46–60mins - 4; 61–75mins - 3; 76–90mins - 2; 91–105mins - 1; More than 106mins - 0", opts: [0, 1, 2, 3, 4, 5] },
+  { key: "taking_bath", title: "4. Taking Bath *", rubric: "If Yes - 5; If No - 0", opts: [5, 0] },
+  { key: "japa_attendance", title: "5. Japa Attendance *", rubric: "At least 1 round in morning Telegram Video call or Morning Program at Brajdham Centre = 5, else 0. Note: Only Japa Mala (beads) rounds count.", opts: [5, 0] },
+  { key: "rounds_by_730", title: "6. Rounds Chanted by 7:30am *", rubric: "16+ = 5; 12–15 = 4; 8–11 = 3; 4–7 = 2; 1–3 = 1; No rounds = 0. Note: Only Japa Mala (beads) rounds count.", opts: [0, 1, 2, 3, 4, 5] },
+  { key: "total_rounds", title: "7. Total Rounds chanted in the day *", rubric: "16+ = 5; 12–15 = 4; 8–11 = 3; 4–7 = 2; 1–3 = 1; No rounds = 0. Note: Only Japa Mala (beads) rounds count.", opts: [0, 1, 2, 3, 4, 5] },
+  { key: "completion_16_time", title: "8. 16 rounds Completion time *", rubric: "7:30am - 5; By 9am - 4; By 12pm - 3; By 3pm - 2; By 6pm - 1; After 6pm / not 16 rounds - 0.", opts: [0, 1, 2, 3, 4, 5] },
+  { key: "book_reading", title: "9. Prabhupad Book Reading *", rubric: "More than 31mins - 5; 21–30mins - 4; 16–20mins - 3; 11–15mins - 2; 5–10mins - 1; Less than 5mins - 0", opts: [0, 1, 2, 3, 4, 5] },
+  { key: "lecture_hearing", title: "10. Lecture Hearing *", rubric: "More than 31mins - 5; 21–30mins - 4; 16–20mins - 3; 11–15mins - 2; 5–10mins - 1; Less than 5mins - 0", opts: [0, 1, 2, 3, 4, 5] },
+  { key: "self_study", title: "11. Self Study / Job Hours *", rubric: "More than 5hrs - 5; 4–5hrs - 4; 3–4hrs - 3; 2–3hrs - 2; 1–2hrs - 1; Less than 1hr - 0", opts: [0, 1, 2, 3, 4, 5] },
+  { key: "same_day_filled", title: "12. Progress Card filled on same day *", rubric: "Yes - 5; No - 0", opts: [5, 0] },
+  { key: "ramayan_9pm", title: "13. Attended 9PM Ramayan Discussion (15+ min) *", rubric: "Yes - 5; No - 0", opts: [5, 0] },
+];
+
+function spcTodayStr() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function spcStoreKey() {
+  return `brajdham_spc_${state.userProfile?.id || "guest"}`;
+}
+
+function spcLoadLocal() {
+  try { return JSON.parse(localStorage.getItem(spcStoreKey()) || "{}"); } catch { return {}; }
+}
+
+function spcSaveLocal(map) {
+  localStorage.setItem(spcStoreKey(), JSON.stringify(map));
+}
+
+function spcBlankForm(dateStr) {
+  const f = { entry_date: dateStr };
+  SPC_QUESTIONS.forEach((q) => { f[q.key] = q.key === "same_day_filled" && dateStr === spcTodayStr() ? 5 : 0; });
+  return f;
+}
+
+function spcCalcTotal(f) {
+  return SPC_QUESTIONS.reduce((sum, q) => sum + Number(f[q.key] || 0), 0);
+}
+
+async function renderJapa() {
+  const todayStr = spcTodayStr();
+  if (!state.spc) {
+    const now = new Date();
+    state.spc = {
+      year: now.getFullYear(),
+      month: now.getMonth(),
+      selectedDate: todayStr,
+      entries: spcLoadLocal(),
+      loadedRemote: false,
+    };
+  }
+  if (!state.spc.loadedRemote && state.userToken) {
+    state.spc.loadedRemote = true;
+    try {
+      const remote = await apiJson("/api/sadhana/progress");
+      (remote.entries || []).forEach((e) => {
+        if (e.entry_date) state.spc.entries[e.entry_date] = e;
+      });
+      spcSaveLocal(state.spc.entries);
+    } catch {}
+  }
+
+  const spc = state.spc;
+  const entries = spc.entries;
+  const allDates = Object.keys(entries).sort().reverse();
+  const totalScoreAll = allDates.reduce((s, d) => s + Number(entries[d].total_score ?? spcCalcTotal(entries[d])), 0);
+  const avgScore = allDates.length ? (totalScoreAll / allDates.length).toFixed(1) : "0.0";
+
+  const daysInMonth = new Date(spc.year, spc.month + 1, 0).getDate();
+  const firstDow = new Date(spc.year, spc.month, 1).getDay();
+  const monthName = new Date(spc.year, spc.month, 1).toLocaleString("en-US", { month: "short", year: "numeric" });
+  const monthPrefix = `${spc.year}-${String(spc.month + 1).padStart(2, "0")}-`;
+  const missingDates = [];
+  const calCells = [];
+  for (let i = 0; i < firstDow; i++) calCells.push(`<span class="spc-day empty"></span>`);
+  for (let d = 1; d <= daysInMonth; d++) {
+    const ds = `${monthPrefix}${String(d).padStart(2, "0")}`;
+    const isFilled = Boolean(entries[ds]);
+    const isSel = ds === spc.selectedDate;
+    const isPast = ds <= todayStr;
+    if (isPast && !isFilled) missingDates.push(ds);
+    const cls = ["spc-day", isFilled ? "filled" : isPast ? "missing" : "", isSel ? "selected" : ""].join(" ");
+    calCells.push(`<button type="button" class="${cls}" onclick="spcSelectDate('${ds}')">${d}</button>`);
+  }
+
+  if (!spc.form || spc.form.entry_date !== spc.selectedDate) {
+    spc.form = entries[spc.selectedDate]
+      ? { ...entries[spc.selectedDate] }
+      : spcBlankForm(spc.selectedDate);
+  }
+  const f = spc.form;
+  const formTotal = spcCalcTotal(f);
+
   $("#app-main").innerHTML = `
     <div class="container">
       ${backBar("Back to Home")}
@@ -980,6 +1076,89 @@ function renderJapa() {
           <button class="btn btn-outline btn-sm" id="japa-reset-bead">Reset Round</button>
           <button class="btn btn-ghost btn-sm" id="japa-reset-all">Reset All</button>
         </div>
+      </div>
+
+      <!-- Daily Sadhana Progress Card (13 Questions = 65 Marks) -->
+      <div class="spc-wrap">
+        <div class="spc-summary">
+          <div class="between">
+            <div>
+              <div style="font-size:0.75rem;color:#f0c975;font-weight:800;letter-spacing:0.1em">DAILY SADHANA PROGRESS CARD</div>
+              <h2 class="serif" style="margin:2px 0 0;color:#fff;font-size:1.7rem">Hare Krishna, ${esc(state.userProfile?.full_name || "Devotee")}</h2>
+            </div>
+            <button class="btn btn-outline btn-sm" style="color:#fff;border-color:rgba(255,255,255,0.4)" onclick="siteNavigate('leaderboard')">2026 Leaderboard →</button>
+          </div>
+          <div class="spc-stats">
+            <div><strong style="color:#4ade80">${allDates.length} days</strong><small>Filled</small></div>
+            <div><strong style="color:#f87171">${missingDates.length} days</strong><small>Missed (${esc(monthName)})</small></div>
+            <div><strong style="color:#f0c975">${totalScoreAll}</strong><small>Total Score</small></div>
+            <div><strong>${avgScore} / 65</strong><small>Avg / Day</small></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="between">
+            <button type="button" class="btn btn-outline btn-sm" onclick="spcShiftMonth(-1)">← Prev</button>
+            <strong>${esc(monthName)}</strong>
+            <button type="button" class="btn btn-outline btn-sm" onclick="spcShiftMonth(1)">Next →</button>
+          </div>
+          <div class="spc-cal-grid">${calCells.join("")}</div>
+          ${missingDates.length > 0 ? `
+            <div style="margin-top:12px">
+              <small style="color:#b91c1c;font-weight:700">Missing days (tap to fill):</small>
+              <div class="spc-missing-chips">
+                ${missingDates.slice(0, 12).map((ds) => `<button type="button" class="spc-chip" onclick="spcSelectDate('${ds}')">${ds.slice(5)}</button>`).join("")}
+              </div>
+            </div>
+          ` : ""}
+        </div>
+
+        <div class="card">
+          <div class="between">
+            <div>
+              <h3 style="margin:0;font-size:1.35rem">Date: ${esc(spc.selectedDate)}</h3>
+              <small style="color:${entries[spc.selectedDate] ? "#106a4a" : "var(--muted)"}">
+                ${entries[spc.selectedDate] ? "Filled — view or update below" : "Not filled yet — complete all 13 items"}
+              </small>
+            </div>
+            <span class="badge gold" style="font-size:0.95rem;padding:6px 14px" id="spc-live-total">${formTotal} / 65</span>
+          </div>
+        </div>
+
+        ${SPC_QUESTIONS.map((q) => `
+          <div class="card">
+            <strong>${esc(q.title)}</strong>
+            <p style="margin:4px 0 0;font-size:0.82rem;color:var(--muted)">${esc(q.rubric)}</p>
+            <div class="spc-q-row">
+              ${q.opts.map((val) => `
+                <button type="button" class="spc-score-btn ${Number(f[q.key]) === val ? "active" : ""}" onclick="spcSetScore('${q.key}', ${val})">${val}</button>
+              `).join("")}
+            </div>
+          </div>
+        `).join("")}
+
+        <button type="button" class="btn btn-primary btn-lg" onclick="spcSaveCard()">Save Progress Card (${formTotal} / 65)</button>
+
+        ${allDates.length > 0 ? `
+          <div class="card">
+            <h3 style="margin:0 0 10px">Your Filled History (${allDates.length} days)</h3>
+            <div class="stack">
+              ${allDates.map((ds) => {
+                const e = entries[ds];
+                const sc = e.total_score ?? spcCalcTotal(e);
+                return `
+                  <div class="between" style="padding:8px 0;border-bottom:1px solid var(--border);cursor:pointer" onclick="spcSelectDate('${ds}')">
+                    <div>
+                      <strong>${esc(ds)}</strong><br>
+                      <small style="color:var(--muted)">GetUp:${e.get_up} • Rounds:${e.total_rounds} • Book:${e.book_reading} • Lecture:${e.lecture_hearing}</small>
+                    </div>
+                    <span class="lb-days-pill">${sc} / 65</span>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          </div>
+        ` : ""}
       </div>
     </div>
   `;
@@ -1009,6 +1188,42 @@ function renderJapa() {
     renderJapa();
   });
 }
+
+window.spcSelectDate = (ds) => {
+  state.spc.selectedDate = ds;
+  state.spc.form = state.spc.entries[ds] ? { ...state.spc.entries[ds] } : spcBlankForm(ds);
+  renderJapa();
+};
+
+window.spcShiftMonth = (delta) => {
+  const d = new Date(state.spc.year, state.spc.month + delta, 1);
+  state.spc.year = d.getFullYear();
+  state.spc.month = d.getMonth();
+  renderJapa();
+};
+
+window.spcSetScore = (key, val) => {
+  state.spc.form[key] = val;
+  renderJapa();
+};
+
+window.spcSaveCard = async () => {
+  const f = { ...state.spc.form, entry_date: state.spc.selectedDate };
+  f.total_score = spcCalcTotal(f);
+  state.spc.entries[f.entry_date] = f;
+  spcSaveLocal(state.spc.entries);
+  if (state.userToken) {
+    try {
+      await apiJson("/api/sadhana/progress", { method: "POST", body: JSON.stringify(f) });
+      toast(`Saved ${f.entry_date} (${f.total_score}/65) to cloud!`);
+    } catch (err) {
+      toast(`Saved locally (${f.total_score}/65). Cloud sync pending.`);
+    }
+  } else {
+    toast(`Saved ${f.entry_date} (${f.total_score}/65)! Sign in to sync to cloud.`);
+  }
+  renderJapa();
+};
 
 // ---------- User Account / Auth (No SMS Verification) ----------
 function renderAccount() {
