@@ -869,7 +869,7 @@ def list_users(
                 needle = q.strip().lower()
                 rows = [
                     r for r in rows
-                    if needle in f"{r.get('full_name','')} {r.get('email','')} {r.get('mobile_number','')} {r.get('spiritual_name','')} {r.get('city','')}".lower()
+                    if needle in f"{r.get('id','')} {r.get('full_name','')} {r.get('email','')} {r.get('mobile_number','')} {r.get('spiritual_name','')} {r.get('city','')}".lower()
                 ]
             return rows
 
@@ -2589,6 +2589,129 @@ def save_sadhana_progress(
             ),
         )
     return {"status": "saved", "entry_date": date_str, "total_score": total, "max_score": 65, "source": "local"}
+
+
+@app.get("/api/admin/sadhana-cards")
+def admin_list_sadhana_cards(
+    user_id: str = Query(default=""),
+    entry_date: str = Query(default=""),
+    _: dict = Depends(require_permission("users", "view")),
+) -> list[dict[str, Any]]:
+    users_map: dict[str, dict[str, Any]] = {}
+    cards: list[dict[str, Any]] = []
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            try:
+                for u in (sb.table("user_profiles").select("id,full_name,email,mobile_number").execute().data or []):
+                    users_map[str(u.get("id", ""))] = u
+            except Exception:
+                pass
+            try:
+                q = sb.table("sadhana_progress_cards").select("*").order("entry_date", desc=True)
+                if user_id.strip():
+                    q = q.eq("user_id", user_id.strip())
+                if entry_date.strip():
+                    q = q.eq("entry_date", entry_date.strip())
+                cards = q.execute().data or []
+            except Exception:
+                cards = []
+    if not cards:
+        sql = "SELECT * FROM sadhana_progress_cards WHERE 1=1"
+        params: list[Any] = []
+        if user_id.strip():
+            sql += " AND user_id = ?"
+            params.append(user_id.strip())
+        if entry_date.strip():
+            sql += " AND entry_date = ?"
+            params.append(entry_date.strip())
+        sql += " ORDER BY entry_date DESC"
+        with get_db() as conn:
+            cards = [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+    out = []
+    for c in cards:
+        u = users_map.get(str(c.get("user_id", "")), {})
+        out.append(
+            {
+                **c,
+                "devotee_name": u.get("full_name", "") or "Devotee",
+                "devotee_email": u.get("email", ""),
+                "devotee_mobile": u.get("mobile_number", ""),
+            }
+        )
+    return out
+
+
+@app.put("/api/admin/sadhana-cards/{card_id}")
+def admin_update_sadhana_card(
+    card_id: int,
+    payload: SadhanaProgressCardPayload,
+    admin: dict = Depends(require_permission("users", "edit")),
+) -> dict[str, Any]:
+    total = _calc_sadhana_total(payload)
+    updates = {
+        "entry_date": payload.entry_date.strip()[:10],
+        "get_up": payload.get_up,
+        "prev_sleep": payload.prev_sleep,
+        "day_sleep": payload.day_sleep,
+        "taking_bath": payload.taking_bath,
+        "japa_attendance": payload.japa_attendance,
+        "rounds_by_730": payload.rounds_by_730,
+        "total_rounds": payload.total_rounds,
+        "completion_16_time": payload.completion_16_time,
+        "book_reading": payload.book_reading,
+        "lecture_hearing": payload.lecture_hearing,
+        "self_study": payload.self_study,
+        "same_day_filled": payload.same_day_filled,
+        "ramayan_9pm": payload.ramayan_9pm,
+    }
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            try:
+                sb.table("sadhana_progress_cards").update(updates).eq("id", card_id).execute()
+                log_audit(admin["email"], admin["role"], "UPDATE", "sadhana_card", str(card_id), f"Updated score to {total}/65")
+                return {"status": "updated", "total_score": total}
+            except Exception:
+                pass
+    with get_db() as conn:
+        conn.execute(
+            """
+            UPDATE sadhana_progress_cards SET
+                entry_date=?, get_up=?, prev_sleep=?, day_sleep=?, taking_bath=?, japa_attendance=?,
+                rounds_by_730=?, total_rounds=?, completion_16_time=?, book_reading=?, lecture_hearing=?,
+                self_study=?, same_day_filled=?, ramayan_9pm=?, total_score=?, updated_at=?
+            WHERE id=?
+            """,
+            (
+                updates["entry_date"], payload.get_up, payload.prev_sleep, payload.day_sleep,
+                payload.taking_bath, payload.japa_attendance, payload.rounds_by_730,
+                payload.total_rounds, payload.completion_16_time, payload.book_reading,
+                payload.lecture_hearing, payload.self_study, payload.same_day_filled,
+                payload.ramayan_9pm, total, utc_now_iso(), card_id,
+            ),
+        )
+    return {"status": "updated", "total_score": total}
+
+
+@app.delete("/api/admin/sadhana-cards/{card_id}")
+def admin_delete_sadhana_card(
+    card_id: int,
+    admin: dict = Depends(require_permission("users", "delete")),
+) -> dict[str, str]:
+    if is_supabase_configured():
+        sb = get_supabase_admin()
+        if sb is not None:
+            try:
+                sb.table("sadhana_progress_cards").delete().eq("id", card_id).execute()
+                log_audit(admin["email"], admin["role"], "DELETE", "sadhana_card", str(card_id), "Deleted progress card")
+                return {"status": "deleted"}
+            except Exception:
+                pass
+    with get_db() as conn:
+        conn.execute("DELETE FROM sadhana_progress_cards WHERE id = ?", (card_id,))
+    return {"status": "deleted"}
 
 
 # ---------- Static Web Site & Admin Panel Serving ----------

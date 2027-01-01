@@ -384,6 +384,8 @@ async function renderSection() {
     else if (state.section === "scriptures") await renderScriptures();
     else if (state.section === "home") await renderHomeManagement();
     else if (state.section === "events") await renderEvents();
+    else if (state.section === "sadhana") await renderSadhanaCardsAdmin();
+    else if (state.section === "leaderboard") await renderLeaderboardAdmin();
     else if (state.section === "settings") await renderSettings();
     else if (state.section === "security") await renderSecurity();
   } catch (err) {
@@ -670,7 +672,7 @@ window.switchSection = (sec) => {
 async function renderUsers() {
   state.users = await api("/api/admin/users");
   const filtered = state.users.filter(u =>
-    !state.search || [u.full_name, u.mobile_number, u.spiritual_name, u.city].join(" ").toLowerCase().includes(state.search)
+    !state.search || [u.id, u.full_name, u.email, u.mobile_number, u.spiritual_name, u.city].join(" ").toLowerCase().includes(state.search)
   );
   $("#content-area").innerHTML = `
     <div class="between">
@@ -683,22 +685,134 @@ async function renderUsers() {
     <div class="card table-wrap">
       <table>
         <thead>
-          <tr><th>Name</th><th>Mobile</th><th>City</th><th>Journey</th><th>Japa</th><th>Mentor</th><th>Status</th><th>Actions</th></tr>
+          <tr><th>User ID</th><th>Name &amp; Email</th><th>Mobile</th><th>City</th><th>Journey</th><th>Japa</th><th>Status</th><th>Actions</th></tr>
         </thead>
         <tbody>
-          ${filtered.map(u => `
+          ${filtered.map(u => {
+            const uid = String(u.id || "");
+            const shortId = uid.length > 10 ? uid.slice(0, 8) + "…" : uid;
+            return `
             <tr>
-              <td><strong>${u.full_name}</strong>${u.spiritual_name ? `<br><small style="color:var(--muted)">${u.spiritual_name}</small>` : ""}</td>
-              <td>${u.mobile_number}</td>
-              <td>${u.city || "-"}</td>
-              <td>${u.spiritual_journey}</td>
-              <td>${u.daily_japa_rounds}</td>
-              <td>${u.mentor_name || "-"}</td>
-              <td><span class="badge ${u.status === "active" ? "success" : "danger"}">${u.status}</span></td>
+              <td>
+                <code style="font-size:0.76rem;background:var(--surface-alt);padding:3px 6px;border-radius:6px" title="${escapeHtml(uid)}">${escapeHtml(shortId)}</code>
+                <button class="btn btn-ghost btn-sm" style="padding:2px 6px;font-size:0.72rem" onclick="copyText('${escapeHtml(uid)}')">Copy</button>
+              </td>
+              <td><strong>${escapeHtml(u.full_name)}</strong>${u.email ? `<br><small style="color:var(--muted)">${escapeHtml(u.email)}</small>` : ""}${u.spiritual_name ? `<br><small style="color:var(--primary)">${escapeHtml(u.spiritual_name)}</small>` : ""}</td>
+              <td>${escapeHtml(u.mobile_number)}</td>
+              <td>${escapeHtml(u.city || "-")}</td>
+              <td>${escapeHtml(u.spiritual_journey)}</td>
+              <td>${escapeHtml(u.daily_japa_rounds)}</td>
+              <td><span class="badge ${u.status === "active" ? "success" : "danger"}">${escapeHtml(u.status)}</span></td>
               <td class="row">
-                ${can("users", "edit") ? `<button class="btn btn-outline btn-sm" onclick="openUserModal('${u.id}')">Edit</button>` : ""}
-                ${can("users", "edit") ? `<button class="btn btn-ghost btn-sm" onclick="toggleUserStatus('${u.id}', '${u.status === "active" ? "suspended" : "active"}')">${u.status === "active" ? "Suspend" : "Activate"}</button>` : ""}
-                ${can("users", "delete") ? `<button class="btn btn-danger btn-sm" onclick="deleteUser('${u.id}')">Delete</button>` : ""}
+                <button class="btn btn-secondary btn-sm" onclick="openUserDetailsModal('${escapeHtml(uid)}')">Details</button>
+                ${can("users", "edit") ? `<button class="btn btn-outline btn-sm" onclick="openUserModal('${escapeHtml(uid)}')">Edit</button>` : ""}
+                ${can("users", "edit") ? `<button class="btn btn-ghost btn-sm" onclick="toggleUserStatus('${escapeHtml(uid)}', '${u.status === "active" ? "suspended" : "active"}')">${u.status === "active" ? "Suspend" : "Activate"}</button>` : ""}
+                ${can("users", "delete") ? `<button class="btn btn-danger btn-sm" onclick="deleteUser('${escapeHtml(uid)}')">Delete</button>` : ""}
+              </td>
+            </tr>
+          `}).join("")}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+window.copyText = (txt) => {
+  navigator.clipboard?.writeText(txt).then(() => showToast("Copied User ID!")).catch(() => showToast(txt));
+};
+
+window.openUserDetailsModal = async (userId) => {
+  const u = state.users.find(x => String(x.id) === String(userId)) || {};
+  openModal(`Devotee Details: ${u.full_name || userId}`, `<div class="loading-state"><span class="spinner"></span><span>Loading details &amp; sadhana cards...</span></div>`);
+  let cards = [];
+  try {
+    cards = await api(`/api/admin/sadhana-cards?user_id=${encodeURIComponent(userId)}`);
+  } catch {}
+  $("#modal-body").innerHTML = `
+    <div class="stack">
+      <div class="card" style="padding:14px">
+        <div class="between">
+          <strong>User ID (UUID)</strong>
+          <button class="btn btn-ghost btn-sm" onclick="copyText('${escapeHtml(u.id || userId)}')">Copy ID</button>
+        </div>
+        <code style="word-break:break-all;font-size:0.82rem;color:var(--primary)">${escapeHtml(u.id || userId)}</code>
+      </div>
+      <div class="grid-2" style="gap:10px;font-size:0.88rem">
+        <div><strong>Full Name:</strong> ${escapeHtml(u.full_name || "-")}</div>
+        <div><strong>Email:</strong> ${escapeHtml(u.email || "-")}</div>
+        <div><strong>Mobile:</strong> ${escapeHtml(u.mobile_number || "-")}</div>
+        <div><strong>City / State:</strong> ${escapeHtml(u.city || "-")} ${u.state ? `, ${escapeHtml(u.state)}` : ""}</div>
+        <div><strong>Spiritual Name:</strong> ${escapeHtml(u.spiritual_name || "-")}</div>
+        <div><strong>Journey:</strong> ${escapeHtml(u.spiritual_journey || "-")}</div>
+        <div><strong>Daily Japa:</strong> ${escapeHtml(u.daily_japa_rounds || "-")}</div>
+        <div><strong>Mentor:</strong> ${escapeHtml(u.mentor_name || "-")}</div>
+        <div><strong>Language:</strong> ${escapeHtml(u.preferred_language || "-")}</div>
+        <div><strong>Status:</strong> <span class="badge ${u.status === "active" ? "success" : "danger"}">${escapeHtml(u.status || "active")}</span></div>
+      </div>
+      <div style="border-top:1px solid var(--border);padding-top:12px">
+        <strong>Sadhana Progress Cards (${cards.length} days submitted)</strong>
+        ${cards.length === 0 ? `<p style="color:var(--muted);font-size:0.85rem">No progress cards submitted yet.</p>` : `
+          <div class="table-wrap" style="margin-top:8px">
+            <table>
+              <thead><tr><th>Date</th><th>Score</th><th>Actions</th></tr></thead>
+              <tbody>
+                ${cards.map(c => `
+                  <tr>
+                    <td>${escapeHtml(c.entry_date)}</td>
+                    <td><span class="badge success">${c.total_score} / 65</span></td>
+                    <td class="row">
+                      <button class="btn btn-outline btn-sm" onclick="openSadhanaEditModal(${c.id})">Edit</button>
+                      <button class="btn btn-danger btn-sm" onclick="deleteSadhanaCard(${c.id})">Delete</button>
+                    </td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+};
+
+const SPC_ADMIN_FIELDS = [
+  ["get_up", "Get up (0-5)"],
+  ["prev_sleep", "Prev Sleep (0-5)"],
+  ["day_sleep", "Day Sleep (0-5)"],
+  ["taking_bath", "Taking Bath (0 or 5)"],
+  ["japa_attendance", "Japa Attendance (0 or 5)"],
+  ["rounds_by_730", "Rounds by 7:30am (0-5)"],
+  ["total_rounds", "Total Rounds (0-5)"],
+  ["completion_16_time", "16 Rounds Time (0-5)"],
+  ["book_reading", "Book Reading (0-5)"],
+  ["lecture_hearing", "Lecture Hearing (0-5)"],
+  ["self_study", "Self Study/Job (0-5)"],
+  ["same_day_filled", "Same Day Filled (0 or 5)"],
+  ["ramayan_9pm", "9PM Ramayan (0 or 5)"],
+];
+
+async function renderSadhanaCardsAdmin() {
+  state.sadhanaCards = await api("/api/admin/sadhana-cards");
+  const filtered = state.sadhanaCards.filter(c =>
+    !state.search || [c.user_id, c.devotee_name, c.devotee_mobile, c.entry_date].join(" ").toLowerCase().includes(state.search)
+  );
+  $("#content-area").innerHTML = `
+    <div class="between">
+      <div><h2>Daily Sadhana Progress Cards (${filtered.length})</h2><small style="color:var(--muted)">View, edit, or delete submitted devotee progress cards</small></div>
+    </div>
+    <div class="card table-wrap">
+      <table>
+        <thead><tr><th>Date</th><th>Devotee</th><th>User ID</th><th>Score</th><th>Actions</th></tr></thead>
+        <tbody>
+          ${filtered.length === 0 ? `<tr><td colspan="5" style="text-align:center;color:var(--muted)">No progress cards submitted yet.</td></tr>` : filtered.map(c => `
+            <tr>
+              <td><strong>${escapeHtml(c.entry_date)}</strong></td>
+              <td>${escapeHtml(c.devotee_name || "Devotee")}${c.devotee_mobile ? `<br><small style="color:var(--muted)">${escapeHtml(c.devotee_mobile)}</small>` : ""}</td>
+              <td><code style="font-size:0.74rem">${escapeHtml(String(c.user_id || "").slice(0, 8))}…</code></td>
+              <td><span class="badge success">${c.total_score} / 65</span></td>
+              <td class="row">
+                <button class="btn btn-outline btn-sm" onclick="openSadhanaEditModal(${c.id})">Edit Scores</button>
+                <button class="btn btn-danger btn-sm" onclick="deleteSadhanaCard(${c.id})">Delete</button>
               </td>
             </tr>
           `).join("")}
@@ -707,6 +821,124 @@ async function renderUsers() {
     </div>
   `;
 }
+
+window.openSadhanaEditModal = (cardId) => {
+  const c = (state.sadhanaCards || []).find(x => String(x.id) === String(cardId));
+  if (!c) {
+    renderSadhanaCardsAdmin();
+    return;
+  }
+  openModal(`Edit Sadhana Card: ${c.entry_date}`, `
+    <form id="edit-spc-form" class="stack">
+      <div class="grid-2">
+        ${SPC_ADMIN_FIELDS.map(([key, label]) => `
+          <label><span>${label}</span><input type="number" name="${key}" value="${c[key] ?? 0}" min="0" max="5" required /></label>
+        `).join("")}
+      </div>
+      <input type="hidden" name="entry_date" value="${escapeHtml(c.entry_date)}" />
+      <button type="submit" class="btn btn-primary">Save Updated Scores</button>
+    </form>
+  `);
+  $("#edit-spc-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const payload = {};
+    for (const [k, v] of fd.entries()) payload[k] = k === "entry_date" ? v : Number(v);
+    try {
+      await api(`/api/admin/sadhana-cards/${cardId}`, { method: "PUT", body: JSON.stringify(payload) });
+      closeModal();
+      showToast("Sadhana progress card updated!");
+      if (state.section === "sadhana") renderSadhanaCardsAdmin();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+};
+
+window.deleteSadhanaCard = async (cardId) => {
+  if (!confirm("Delete this progress card? (This lets the devotee re-submit for this date.)")) return;
+  await api(`/api/admin/sadhana-cards/${cardId}`, { method: "DELETE" });
+  closeModal();
+  showToast("Progress card deleted");
+  if (state.section === "sadhana") renderSadhanaCardsAdmin();
+};
+
+async function renderLeaderboardAdmin() {
+  const data = await api("/api/admin/leaderboard?year=2026");
+  state.leaderboardAdmin = data.entries || [];
+  const filtered = state.leaderboardAdmin.filter(e =>
+    !state.search || String(e.devotee_name || "").toLowerCase().includes(state.search)
+  );
+  $("#content-area").innerHTML = `
+    <div class="between">
+      <div><h2>2026 Leaderboard Management (${filtered.length})</h2><small style="color:var(--muted)">Add, update, or remove devotee annual scores</small></div>
+      <button class="btn btn-primary btn-sm" onclick="openLeaderboardModal()">+ Add Entry</button>
+    </div>
+    <div class="card table-wrap">
+      <table>
+        <thead><tr><th>Rank</th><th>Devotee Name</th><th>Total Score</th><th>Annual %</th><th>Recorded Days</th><th>Actions</th></tr></thead>
+        <tbody>
+          ${filtered.map(e => `
+            <tr>
+              <td><strong>#${e.rank}</strong></td>
+              <td>${escapeHtml(e.devotee_name)}</td>
+              <td>${e.total_score}</td>
+              <td>${Number(e.annual_percentage || 0).toFixed(2)}%</td>
+              <td>${e.recorded_days} / ${e.total_days}</td>
+              <td class="row">
+                <button class="btn btn-outline btn-sm" onclick="openLeaderboardModal(${e.id})">Edit</button>
+                <button class="btn btn-danger btn-sm" onclick="deleteLeaderboardEntry(${e.id})">Delete</button>
+              </td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+window.openLeaderboardModal = (id = null) => {
+  const e = id ? ((state.leaderboardAdmin || []).find(x => String(x.id) === String(id)) || {}) : {};
+  openModal(id ? "Edit Leaderboard Entry" : "Add Leaderboard Entry", `
+    <form id="lb-admin-form" class="stack">
+      <label><span>Devotee Name *</span><input name="devotee_name" value="${escapeHtml(e.devotee_name || "")}" required /></label>
+      <div class="grid-2">
+        <label><span>Total Score *</span><input type="number" name="total_score" value="${e.total_score ?? 0}" required /></label>
+        <label><span>Recorded Days *</span><input type="number" name="recorded_days" value="${e.recorded_days ?? 0}" required /></label>
+      </div>
+      <div class="grid-2">
+        <label><span>Year</span><input type="number" name="year" value="${e.year ?? 2026}" required /></label>
+        <label><span>Total Days</span><input type="number" name="total_days" value="${e.total_days ?? 365}" required /></label>
+      </div>
+      <label><span>Avatar URL (Optional)</span><input name="avatar_url" value="${escapeHtml(e.avatar_url || "")}" placeholder="/static/avatars/..." /></label>
+      <button type="submit" class="btn btn-primary">${id ? "Update Entry" : "Add Entry"}</button>
+    </form>
+  `);
+  $("#lb-admin-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    const payload = {
+      year: Number(fd.get("year") || 2026),
+      devotee_name: fd.get("devotee_name"),
+      total_score: Number(fd.get("total_score") || 0),
+      recorded_days: Number(fd.get("recorded_days") || 0),
+      total_days: Number(fd.get("total_days") || 365),
+      avatar_url: fd.get("avatar_url") || "",
+    };
+    if (id) await api(`/api/admin/leaderboard/${id}`, { method: "PUT", body: JSON.stringify(payload) });
+    else await api("/api/admin/leaderboard", { method: "POST", body: JSON.stringify(payload) });
+    closeModal();
+    showToast("Leaderboard updated!");
+    renderLeaderboardAdmin();
+  });
+};
+
+window.deleteLeaderboardEntry = async (id) => {
+  if (!confirm("Delete this leaderboard entry?")) return;
+  await api(`/api/admin/leaderboard/${id}`, { method: "DELETE" });
+  showToast("Entry deleted");
+  renderLeaderboardAdmin();
+};
 
 window.downloadUsersCsv = async () => {
   const res = await api("/api/admin/users/export/csv");
