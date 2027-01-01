@@ -1386,12 +1386,18 @@ window.setAuthTab = (tab) => {
 
 function renderLoginPanel() {
   $("#auth-panel-body").innerHTML = `
-    <form id="web-login-form" class="stack">
-      <label><span>Email Address or Mobile Number *</span><input name="identifier" required placeholder="you@example.com or 10-digit mobile" /></label>
+    <form id="web-login-form" class="stack" autocomplete="off">
+      <label>
+        <span>Email Address or Mobile Number *</span>
+        <div class="input-with-action">
+          <input id="wl-identifier" name="identifier" value="" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" required placeholder="you@gmail.com or 10-digit mobile" />
+          <button type="button" class="input-action-btn" onclick="document.getElementById('wl-identifier').value='';document.getElementById('wl-identifier').focus();">Clear</button>
+        </div>
+      </label>
       <label>
         <span>Password *</span>
         <div class="input-with-action">
-          <input type="password" id="wl-pass" name="password" required placeholder="Enter your password" />
+          <input type="password" id="wl-pass" name="password" value="" autocomplete="new-password" required placeholder="Enter your password" />
           <button type="button" class="input-action-btn" data-toggle-pass="wl-pass">Show</button>
         </div>
       </label>
