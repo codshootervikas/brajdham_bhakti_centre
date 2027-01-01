@@ -138,6 +138,7 @@ fun MainAppShell(
     var showLeaderboard by rememberSaveable { mutableStateOf(false) }
     var showProgressCard by rememberSaveable { mutableStateOf(false) }
     var showDeleteAccountDialog by rememberSaveable { mutableStateOf(false) }
+    var showLogoutDialog by rememberSaveable { mutableStateOf(false) }
     var deletePassword by remember { mutableStateOf("") }
     var deletePasswordError by remember { mutableStateOf<String?>(null) }
     var isRefreshing by remember { mutableStateOf(false) }
@@ -236,6 +237,27 @@ fun MainAppShell(
             confirmButton = {
                 Button(onClick = onDismissError) {
                     Text("OK")
+                }
+            }
+        )
+    }
+
+    if (showLogoutDialog) {
+        AlertDialog(
+            onDismissRequest = { showLogoutDialog = false },
+            title = { Text("Logout?", fontWeight = FontWeight.Bold) },
+            text = { Text("Are you sure you want to logout from your Brajdham account?") },
+            confirmButton = {
+                Button(onClick = {
+                    showLogoutDialog = false
+                    onSignOut()
+                }) {
+                    Text("Yes, Logout")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogoutDialog = false }) {
+                    Text("Cancel")
                 }
             }
         )
@@ -538,7 +560,7 @@ fun MainAppShell(
                                 )
                             }
                         }
-                        IconButton(onClick = onSignOut) {
+                        IconButton(onClick = { showLogoutDialog = true }) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.ExitToApp,
                                 contentDescription = "Logout"

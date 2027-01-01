@@ -123,13 +123,16 @@ function logoutUserLocal() {
 function updateAuthHeader() {
   const btn = $("#auth-header-btn");
   const mbLabel = $("#mb-account-label");
+  const headerLogout = $("#header-logout-btn");
   if (state.userProfile) {
     const firstName = (state.userProfile.full_name || "Devotee").split(/\s+/)[0];
     if (btn) btn.textContent = firstName;
     if (mbLabel) mbLabel.textContent = firstName;
+    headerLogout?.classList.remove("hidden");
   } else {
     if (btn) btn.textContent = "Sign In";
     if (mbLabel) mbLabel.textContent = "Profile";
+    headerLogout?.classList.add("hidden");
   }
 }
 
@@ -222,9 +225,25 @@ window.siteRefreshContent = async () => {
 };
 
 window.siteHomeLogout = () => {
+  openModal(
+    "Logout Confirmation",
+    `
+      <div class="stack" style="text-align:center;padding:6px 0">
+        <p style="margin:0;color:var(--muted);font-size:0.94rem">Are you sure you want to logout from your Brajdham account?</p>
+        <div class="row" style="justify-content:center;margin-top:8px">
+          <button type="button" class="btn btn-primary" onclick="confirmSiteLogout()">Yes, Logout</button>
+          <button type="button" class="btn btn-outline" onclick="document.getElementById('site-modal-backdrop').classList.add('hidden')">Cancel</button>
+        </div>
+      </div>
+    `
+  );
+};
+
+window.confirmSiteLogout = () => {
+  closeModal();
   logoutUserLocal();
   toast("Signed out successfully");
-  renderCurrentView();
+  navigate("home");
 };
 
 function renderCurrentView() {
@@ -274,11 +293,6 @@ function renderHome() {
         </div>
         <div class="row">
           <button class="btn btn-outline btn-sm" onclick="siteRefreshContent()">↻ Refresh</button>
-          ${state.userProfile ? `
-            <button class="icon-btn" type="button" title="Logout" aria-label="Logout" style="border:1px solid var(--border);background:var(--surface)" onclick="siteHomeLogout()">
-              <svg viewBox="0 0 24 24" class="svg-icon"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </button>
-          ` : ""}
         </div>
       </div>
 
@@ -1628,11 +1642,7 @@ function renderUserProfileView() {
       toast(err.message);
     }
   });
-  $("#web-logout-btn").addEventListener("click", () => {
-    logoutUserLocal();
-    toast("Signed out");
-    navigate("home");
-  });
+  $("#web-logout-btn").addEventListener("click", () => window.siteHomeLogout());
   $("#web-delete-acc-btn").addEventListener("click", () => {
     openModal(
       "Are you sure you want to delete your account?",
@@ -1696,6 +1706,7 @@ async function boot() {
   });
 
   $("#site-modal-close").addEventListener("click", closeModal);
+  $("#header-logout-btn")?.addEventListener("click", () => window.siteHomeLogout());
   $("#site-modal-backdrop").addEventListener("click", (e) => {
     if (e.target.id === "site-modal-backdrop") closeModal();
   });
