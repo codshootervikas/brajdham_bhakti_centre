@@ -239,6 +239,8 @@ object SupabaseClient {
                 val journey = SpiritualJourneyStage.entries.firstOrNull {
                     it.label.equals(journeyLabel, ignoreCase = true) || it.name == journeyLabel
                 }
+                val mobileDigits = row.optString("mobile_number", "").filter { it.isDigit() }
+                val isRegistered = row.optBoolean("registration_completed", false) || mobileDigits.length >= 10
                 DevoteeProfile(
                     userId = row.optString("id", userId),
                     fullName = row.optString("full_name", ""),
@@ -259,7 +261,7 @@ object SupabaseClient {
                     spiritualJourney = journey,
                     agreedToTerms = row.optBoolean("agreed_to_terms", false),
                     acceptedPrivacyPolicy = row.optBoolean("accepted_privacy_policy", false),
-                    registrationCompleted = row.optBoolean("registration_completed", false),
+                    registrationCompleted = isRegistered,
                     accountStatus = row.optString("status", "active"),
                     signedInWithGoogle = true
                 )
