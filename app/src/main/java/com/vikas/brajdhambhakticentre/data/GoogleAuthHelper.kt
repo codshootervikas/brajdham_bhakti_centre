@@ -8,6 +8,7 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import com.vikas.brajdhambhakticentre.BuildConfig
@@ -50,17 +51,33 @@ object GoogleAuthHelper {
             .setNonce(hashedNonce)
             .build()
 
-        val request = GetCredentialRequest.Builder()
+        val bottomSheetRequest = GetCredentialRequest.Builder()
             .addCredentialOption(googleIdOption)
+            .build()
+
+        val signInWithGoogleOption = GetSignInWithGoogleOption.Builder(webClientId)
+            .setNonce(hashedNonce)
+            .build()
+
+        val fallbackRequest = GetCredentialRequest.Builder()
+            .addCredentialOption(signInWithGoogleOption)
             .build()
 
         val credentialManager = CredentialManager.create(context)
 
         return try {
-            val response = credentialManager.getCredential(
-                context = context,
-                request = request
-            )
+            val response = try {
+                credentialManager.getCredential(
+                    context = context,
+                    request = bottomSheetRequest
+                )
+            } catch (_: NoCredentialException) {
+                // Fallback to explicit Google Sign-In button dialog (bypasses Credential Manager cooldown/empty cache)
+                credentialManager.getCredential(
+                    context = context,
+                    request = fallbackRequest
+                )
+            }
             val credential = response.credential
             if (credential is CustomCredential &&
                 credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
@@ -83,7 +100,7 @@ object GoogleAuthHelper {
         } catch (_: NoCredentialException) {
             Result.failure(
                 IllegalStateException(
-                    "No Google account found on this device. Please add a Google account in device Settings."
+                    "Could not open Google Account picker right now. Please try again in a moment, or sign in with Email & Password."
                 )
             )
         } catch (e: GoogleIdTokenParsingException) {
