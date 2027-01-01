@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ExitToApp
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
@@ -415,6 +416,12 @@ fun MainAppShell(
                                     contentDescription = "Notifications"
                                 )
                             }
+                        }
+                        IconButton(onClick = onSignOut) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ExitToApp,
+                                contentDescription = "Logout"
+                            )
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(

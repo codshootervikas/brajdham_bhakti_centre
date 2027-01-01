@@ -221,6 +221,12 @@ window.siteRefreshContent = async () => {
   renderCurrentView();
 };
 
+window.siteHomeLogout = () => {
+  logoutUserLocal();
+  toast("Signed out successfully");
+  renderCurrentView();
+};
+
 function renderCurrentView() {
   const main = $("#app-main");
   if (!state.sync) {
@@ -268,6 +274,11 @@ function renderHome() {
         </div>
         <div class="row">
           <button class="btn btn-outline btn-sm" onclick="siteRefreshContent()">↻ Refresh</button>
+          ${state.userProfile ? `
+            <button class="icon-btn" type="button" title="Logout" aria-label="Logout" style="border:1px solid var(--border);background:var(--surface)" onclick="siteHomeLogout()">
+              <svg viewBox="0 0 24 24" class="svg-icon"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          ` : ""}
         </div>
       </div>
 
