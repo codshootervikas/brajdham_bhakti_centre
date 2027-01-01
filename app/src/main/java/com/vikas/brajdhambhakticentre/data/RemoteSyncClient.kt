@@ -259,6 +259,67 @@ object RemoteSyncClient {
         }
     }
 
+    suspend fun loginWithIdentifier(
+        identifier: String,
+        password: String
+    ): Result<SupabaseAuthResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val conn = (URL("$baseUrl/api/web/auth/login").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 6000
+                readTimeout = 6000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+            val payload = JSONObject().apply {
+                put("identifier", identifier.trim())
+                put("password", password)
+            }
+            conn.outputStream.bufferedWriter().use { it.write(payload.toString()) }
+            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val json = if (text.isBlank()) JSONObject() else JSONObject(text)
+            if (conn.responseCode !in 200..299) {
+                val detail = json.optString("detail", "No account found. Please register first.")
+                throw IllegalStateException(detail)
+            }
+            val p = json.optJSONObject("profile")
+            val journeyLabel = p?.optString("spiritual_journey", "").orEmpty()
+            val journey = SpiritualJourneyStage.entries.firstOrNull {
+                it.label.equals(journeyLabel, ignoreCase = true) || it.name == journeyLabel
+            }
+            val profile = DevoteeProfile(
+                userId = p?.optString("id", "").orEmpty(),
+                fullName = p?.optString("full_name", "").orEmpty(),
+                email = p?.optString("email", identifier.trim()).orEmpty(),
+                mobileNumber = p?.optString("mobile_number", "").orEmpty(),
+                dateOfBirth = p?.optString("date_of_birth", "").orEmpty(),
+                gender = p?.optString("gender", "").orEmpty(),
+                city = p?.optString("city", "").orEmpty(),
+                state = p?.optString("state", "").orEmpty(),
+                country = p?.optString("country", "India").orEmpty().ifBlank { "India" },
+                preferredLanguage = p?.optString("preferred_language", "").orEmpty(),
+                profilePictureUrl = p?.optString("profile_picture_url", "").orEmpty(),
+                spiritualName = p?.optString("spiritual_name", "").orEmpty(),
+                associatedTemple = p?.optString("associated_temple", "").orEmpty(),
+                dailyJapaRounds = p?.optString("daily_japa_rounds", "").orEmpty(),
+                mentorName = p?.optString("mentor_name", "").orEmpty(),
+                spiritualInterests = p?.optString("spiritual_interests", "").orEmpty(),
+                spiritualJourney = journey,
+                agreedToTerms = p?.optBoolean("agreed_to_terms", true) ?: true,
+                acceptedPrivacyPolicy = p?.optBoolean("accepted_privacy_policy", true) ?: true,
+                registrationCompleted = true,
+                accountStatus = p?.optString("status", "active").orEmpty().ifBlank { "active" }
+            )
+            SupabaseAuthResult(
+                userId = profile.userId,
+                accessToken = json.optString("access_token", ""),
+                refreshToken = json.optString("refresh_token", ""),
+                profile = profile
+            )
+        }
+    }
+
     suspend fun loginWithMobile(
         mobileNumber: String,
         password: String

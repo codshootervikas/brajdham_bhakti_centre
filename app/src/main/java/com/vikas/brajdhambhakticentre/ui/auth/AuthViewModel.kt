@@ -322,13 +322,27 @@ class AuthViewModel(
             action = {
                 if (SupabaseClient.isConfigured) {
                     val result = if (isEmail) {
-                        SupabaseClient.signInWithEmail(identifier, password).getOrElse { err ->
-                            failedLoginAttempts += 1
-                            if (failedLoginAttempts >= 5) {
-                                lockoutUntilMs = System.currentTimeMillis() + 30_000L
-                                failedLoginAttempts = 0
+                        RemoteSyncClient.loginWithIdentifier(identifier, password).getOrElse { err ->
+                            val msg = err.message.orEmpty()
+                            if (msg.contains("No account found", ignoreCase = true) ||
+                                msg.contains("Incorrect password", ignoreCase = true) ||
+                                msg.contains("suspended", ignoreCase = true)
+                            ) {
+                                failedLoginAttempts += 1
+                                if (failedLoginAttempts >= 5) {
+                                    lockoutUntilMs = System.currentTimeMillis() + 30_000L
+                                    failedLoginAttempts = 0
+                                }
+                                throw err
                             }
-                            throw err
+                            SupabaseClient.signInWithEmail(identifier, password).getOrElse { sbErr ->
+                                failedLoginAttempts += 1
+                                if (failedLoginAttempts >= 5) {
+                                    lockoutUntilMs = System.currentTimeMillis() + 30_000L
+                                    failedLoginAttempts = 0
+                                }
+                                throw sbErr
+                            }
                         }
                     } else {
                         val rpcLookup = SupabaseClient.lookupEmailByMobile(identifier)
