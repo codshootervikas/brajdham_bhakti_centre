@@ -13,13 +13,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
@@ -54,31 +57,32 @@ fun BrajdhamProgressBar(
 ) {
     val transition = rememberInfiniteTransition(label = "bd_progress")
     val fraction by transition.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.05f,
+        initialValue = -0.42f,
+        targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1250, easing = LinearEasing),
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "bd_progress_pos"
     )
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .height(8.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(BdGold.copy(alpha = 0.22f))
     ) {
+        val barWidth = maxWidth * 0.42f
+        val barOffset = maxWidth * fraction
         val barBrush = Brush.horizontalGradient(
             colors = listOf(BdSaffron, BdGlowGold, BdGold, BdSaffron)
         )
         Box(
             modifier = Modifier
-                .fillMaxWidth(0.42f)
+                .offset(x = barOffset)
+                .width(barWidth)
                 .height(8.dp)
-                .align(Alignment.CenterStart)
-                .padding(start = (fraction.coerceAtLeast(0f) * 140f).dp)
                 .clip(RoundedCornerShape(999.dp))
                 .background(barBrush)
         )
