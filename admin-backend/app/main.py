@@ -429,8 +429,11 @@ def admin_forgot_password(payload: ForgotPasswordRequest, request: Request) -> d
         _ensure_supabase_auth_admin(sb, admin_row["email"], admin_row.get("full_name") or "Administrator")
 
     redirect_url = payload.redirect_to.strip()
-    if not redirect_url:
-        redirect_url = str(request.base_url).rstrip("/") + "/admin"
+    if not redirect_url or "localhost" in redirect_url or "127.0.0.1" in redirect_url:
+        base = str(request.base_url).rstrip("/")
+        if not base or "localhost" in base or "127.0.0.1" in base:
+            base = "https://brajdhambhakticentre.vercel.app"
+        redirect_url = base + "/admin"
 
     try:
         auth_sb.auth.reset_password_for_email(admin_row["email"], {"redirect_to": redirect_url})
@@ -2264,7 +2267,12 @@ def web_forgot_password(payload: ForgotPasswordRequest, request: Request) -> dic
     auth_sb = create_supabase_auth_client()
     if auth_sb is None:
         raise HTTPException(status_code=503, detail="Authentication service unavailable.")
-    redirect_url = payload.redirect_to.strip() or (str(request.base_url).rstrip("/") + "/")
+    redirect_url = payload.redirect_to.strip()
+    if not redirect_url or "localhost" in redirect_url or "127.0.0.1" in redirect_url:
+        base = str(request.base_url).rstrip("/")
+        if not base or "localhost" in base or "127.0.0.1" in base:
+            base = "https://brajdhambhakticentre.vercel.app"
+        redirect_url = base + "/"
     try:
         auth_sb.auth.reset_password_for_email(email, {"redirect_to": redirect_url})
     except Exception as exc:

@@ -185,7 +185,7 @@ object SupabaseClient {
 
     suspend fun sendPasswordReset(
         email: String,
-        redirectTo: String = "brajdham://auth/reset-password"
+        redirectTo: String = "https://brajdhambhakticentre.vercel.app/"
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val encodedRedirect = java.net.URLEncoder.encode(redirectTo, "UTF-8")
