@@ -9,6 +9,7 @@ const state = {
   scriptureSearch: "",
   authTab: "login",
   recoveryToken: "",
+  recoveryError: "",
   userToken: localStorage.getItem("brajdham_user_token") || "",
   userRefreshToken: localStorage.getItem("brajdham_user_refresh_token") || "",
   userProfile: null,
@@ -1528,15 +1529,17 @@ function renderRegisterPanel() {
 }
 
 function renderForgotPanel() {
+  const recErr = state.recoveryError || "";
   $("#auth-panel-body").innerHTML = `
     <form id="web-forgot-form" class="stack">
       <p style="margin:0;color:var(--muted);font-size:0.88rem">Enter your registered email address and we will send a secure password reset link to your inbox.</p>
       <label><span>Registered Email Address *</span><input type="email" name="email" required placeholder="you@example.com" /></label>
-      <div id="wf-error" class="banner-error hidden"></div>
+      <div id="wf-error" class="banner-error ${recErr ? "" : "hidden"}">${escapeHtml(recErr)}</div>
       <div id="wf-ok" class="banner-info hidden"></div>
       <button type="submit" class="btn btn-primary btn-lg">Send Password Reset Link</button>
     </form>
   `;
+  state.recoveryError = "";
   $("#web-forgot-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const errEl = $("#wf-error");
@@ -1783,7 +1786,24 @@ async function boot() {
   const hashType = hashParams.get("type");
   if (hashToken && (hashType === "recovery" || hashType === "invite" || hashType === "magiclink")) {
     state.recoveryToken = hashToken;
+    state.recoveryError = "";
     state.view = "account";
+    setActiveNav("account");
+    renderCurrentView();
+    return;
+  }
+
+  // Handle expired or already-used Supabase recovery links clearly
+  const hashError = hashParams.get("error") || hashParams.get("error_code");
+  if (hashError) {
+    const desc = (hashParams.get("error_description") || "").replace(/\+/g, " ");
+    state.recoveryError =
+      hashParams.get("error_code") === "otp_expired" || /expired|invalid/i.test(desc)
+        ? "This password reset link has already been used or has expired. Please request a new reset link below."
+        : (desc || "Password reset link is invalid or expired. Please request a new one below.");
+    state.authTab = "forgot";
+    state.view = "account";
+    history.replaceState({ view: "account", subId: null }, "", "#account");
     setActiveNav("account");
     renderCurrentView();
     return;
