@@ -416,9 +416,9 @@ fun MainAppShell(
                             contentDescription = "Brajdham Bhakti Centre",
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .height(72.dp)
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
@@ -532,9 +532,9 @@ fun MainAppShell(
                                     contentDescription = "Brajdham Bhakti Centre Logo",
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        .height(26.dp)
-                                        .width(96.dp)
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                        .height(34.dp)
+                                        .width(116.dp)
                                 )
                             }
                             Text(

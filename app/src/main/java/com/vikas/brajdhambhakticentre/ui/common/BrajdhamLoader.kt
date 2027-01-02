@@ -126,7 +126,7 @@ fun BrajdhamLoadingOverlay(
                     painter = painterResource(id = R.drawable.brajdham_logo),
                     contentDescription = "Brajdham Bhakti Centre",
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(width = 110.dp, height = 38.dp)
+                    modifier = Modifier.size(width = 140.dp, height = 52.dp)
                 )
                 Text(
                     text = message,
