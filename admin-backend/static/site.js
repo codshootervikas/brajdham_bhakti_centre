@@ -1534,7 +1534,7 @@ function renderForgotPanel() {
     <form id="web-forgot-form" class="stack">
       <p style="margin:0;color:var(--muted);font-size:0.88rem">Enter your registered email address and we will send a secure password reset link to your inbox.</p>
       <label><span>Registered Email Address *</span><input type="email" name="email" required placeholder="you@example.com" /></label>
-      <div id="wf-error" class="banner-error ${recErr ? "" : "hidden"}">${escapeHtml(recErr)}</div>
+      <div id="wf-error" class="banner-error ${recErr ? "" : "hidden"}">${esc(recErr)}</div>
       <div id="wf-ok" class="banner-info hidden"></div>
       <button type="submit" class="btn btn-primary btn-lg">Send Password Reset Link</button>
     </form>
