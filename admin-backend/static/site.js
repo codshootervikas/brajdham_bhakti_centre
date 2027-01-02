@@ -1114,25 +1114,9 @@ async function renderJapa() {
   $("#app-main").innerHTML = `
     <div class="container">
       ${backBar("Back to Home")}
-      <div class="japa-stage">
-        <span class="badge gold">Daily Sadhana • Maha-Mantra</span>
-        <p class="mantra-text">Hare Krishna Hare Krishna • Krishna Krishna Hare Hare<br/>Hare Rama Hare Rama • Rama Rama Hare Hare</p>
-        <button id="japa-bead-btn" class="bead-button" type="button">
-          <span id="japa-bead-num">${state.japa.beads}</span>
-          <small>/ 108 Beads</small>
-        </button>
-        <div class="row" style="justify-content:center;margin-bottom:18px">
-          <span class="badge success" style="font-size:0.88rem;padding:6px 14px">Rounds Today: <strong id="japa-rounds-num">${state.japa.rounds}</strong></span>
-          <span class="badge blue" style="font-size:0.88rem;padding:6px 14px">Total Beads: <strong id="japa-total-num">${state.japa.total}</strong></span>
-        </div>
-        <div class="row" style="justify-content:center">
-          <button class="btn btn-outline btn-sm" id="japa-reset-bead">Reset Round</button>
-          <button class="btn btn-ghost btn-sm" id="japa-reset-all">Reset All</button>
-        </div>
-      </div>
 
-      <!-- Daily Sadhana Progress Card (13 Questions = 65 Marks) -->
-      <div class="spc-wrap">
+      <!-- Daily Sadhana Progress Card FIRST (13 Questions = 65 Marks) -->
+      <div class="spc-wrap" style="margin-top:0">
         <div class="spc-summary">
           <div class="between">
             <div>
@@ -1242,6 +1226,24 @@ async function renderJapa() {
             </div>
           </div>
         ` : ""}
+      </div>
+
+      <!-- Chanting / 108-Bead Japa Counter BELOW Progress Card -->
+      <div class="japa-stage" style="margin-top:28px">
+        <span class="badge gold">Daily Sadhana • Maha-Mantra</span>
+        <p class="mantra-text">Hare Krishna Hare Krishna • Krishna Krishna Hare Hare<br/>Hare Rama Hare Rama • Rama Rama Hare Hare</p>
+        <button id="japa-bead-btn" class="bead-button" type="button">
+          <span id="japa-bead-num">${state.japa.beads}</span>
+          <small>/ 108 Beads</small>
+        </button>
+        <div class="row" style="justify-content:center;margin-bottom:18px">
+          <span class="badge success" style="font-size:0.88rem;padding:6px 14px">Rounds Today: <strong id="japa-rounds-num">${state.japa.rounds}</strong></span>
+          <span class="badge blue" style="font-size:0.88rem;padding:6px 14px">Total Beads: <strong id="japa-total-num">${state.japa.total}</strong></span>
+        </div>
+        <div class="row" style="justify-content:center">
+          <button class="btn btn-outline btn-sm" id="japa-reset-bead">Reset Round</button>
+          <button class="btn btn-ghost btn-sm" id="japa-reset-all">Reset All</button>
+        </div>
       </div>
     </div>
   `;
