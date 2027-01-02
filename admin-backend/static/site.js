@@ -978,7 +978,7 @@ window.openEventRegModal = (eventId, title) => {
   openModal(`Register: ${title}`, `
     <form id="event-reg-form" class="stack">
       <label><span>Full Name *</span><input name="devotee_name" value="${esc(p.full_name || "")}" required /></label>
-      <label><span>Mobile Number (for contact only, no SMS OTP) *</span><input name="mobile_number" value="${esc(p.mobile_number || "")}" required placeholder="10-digit mobile number" /></label>
+      <label><span>Mobile Number *</span><input name="mobile_number" value="${esc(p.mobile_number || "")}" required placeholder="10-digit mobile number" /></label>
       <div id="event-reg-err" class="banner-error hidden"></div>
       <button type="submit" class="btn btn-primary">Confirm Registration</button>
     </form>
@@ -1359,9 +1359,9 @@ function renderAccount() {
       ${backBar("Back to Home")}
       <div class="card auth-card">
         <div style="text-align:center;margin-bottom:16px">
-          <img src="/static/logo.png" alt="Brajdham" class="brand-logo" style="width:58px;height:58px;margin-bottom:8px" />
+          <img src="/static/logo.png" alt="Brajdham" class="brand-logo" style="width:120px;height:52px;object-fit:contain;padding:4px 8px;background:#fff;margin-bottom:8px" />
           <h2 class="serif" style="margin:0;font-size:1.9rem">Hare Krishna</h2>
-          <p style="margin:2px 0 0;color:var(--muted);font-size:0.88rem">Register, sign in, or reset your password via email (no SMS OTP required)</p>
+          <p style="margin:2px 0 0;color:var(--muted);font-size:0.88rem">Welcome to Brajdham Bhakti Centre</p>
         </div>
         ${!isLive ? `<div class="banner-note" style="margin-bottom:14px">Running in <strong>Preview Mode</strong>. Connect Supabase on Vercel to enable real user registration, login, and email password reset.</div>` : ""}
         <div class="tab-row">
@@ -1441,7 +1441,7 @@ function renderRegisterPanel() {
     <form id="web-reg-form" class="stack">
       <label><span>Full Name *</span><input name="full_name" required placeholder="Your full name" /></label>
       <label><span>Email Address *</span><input type="email" name="email" required placeholder="you@example.com" /></label>
-      <label><span>Mobile Number (Contact only, no SMS OTP) *</span><input name="mobile_number" required placeholder="10-digit mobile number" /></label>
+      <label><span>Mobile Number *</span><input name="mobile_number" required placeholder="10-digit mobile number" /></label>
       <div class="grid-2">
         <label><span>City</span><input name="city" placeholder="Vrindavan" /></label>
         <label><span>Spiritual Name (Optional)</span><input name="spiritual_name" placeholder="Optional" /></label>
@@ -1528,7 +1528,7 @@ function renderRegisterPanel() {
 function renderForgotPanel() {
   $("#auth-panel-body").innerHTML = `
     <form id="web-forgot-form" class="stack">
-      <p style="margin:0;color:var(--muted);font-size:0.88rem">Enter your registered email address and we will send a secure password reset link (no SMS needed).</p>
+      <p style="margin:0;color:var(--muted);font-size:0.88rem">Enter your registered email address and we will send a secure password reset link to your inbox.</p>
       <label><span>Registered Email Address *</span><input type="email" name="email" required placeholder="you@example.com" /></label>
       <div id="wf-error" class="banner-error hidden"></div>
       <div id="wf-ok" class="banner-info hidden"></div>
