@@ -232,6 +232,54 @@ object RemoteSyncClient {
         }
     }
 
+    suspend fun registerAccount(
+        profile: DevoteeProfile,
+        password: String
+    ): Result<SupabaseAuthResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val conn = (URL("$baseUrl/api/web/auth/register").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 8000
+                readTimeout = 8000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+            val payload = JSONObject().apply {
+                put("full_name", profile.fullName.trim())
+                put("email", profile.email.trim().lowercase())
+                put("mobile_number", profile.mobileNumber.trim())
+                put("password", password)
+                put("confirm_password", password)
+                put("city", profile.city.trim())
+                put("spiritual_name", profile.spiritualName.trim())
+                put("spiritual_journey", profile.spiritualJourney?.label ?: "New to spirituality")
+                put("daily_japa_rounds", profile.dailyJapaRounds.ifBlank { "4 rounds" })
+                put("preferred_language", profile.preferredLanguage.ifBlank { "English" })
+            }
+            conn.outputStream.bufferedWriter().use { it.write(payload.toString()) }
+            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val json = if (text.isBlank()) JSONObject() else JSONObject(text)
+            if (conn.responseCode !in 200..299) {
+                throw IllegalStateException(json.optString("detail", "Registration failed. Please try again."))
+            }
+            val p = json.optJSONObject("profile")
+            val userId = p?.optString("id", "").orEmpty()
+            val savedProfile = profile.copy(
+                userId = userId,
+                email = p?.optString("email", profile.email).orEmpty(),
+                registrationCompleted = true,
+                accountStatus = p?.optString("status", "active").orEmpty().ifBlank { "active" }
+            )
+            SupabaseAuthResult(
+                userId = userId,
+                accessToken = json.optString("access_token", ""),
+                refreshToken = json.optString("refresh_token", ""),
+                profile = savedProfile
+            )
+        }
+    }
+
     suspend fun checkMobileAvailable(
         mobileNumber: String,
         excludeUserId: String = ""

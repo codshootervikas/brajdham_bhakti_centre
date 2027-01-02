@@ -63,6 +63,7 @@ fun CompleteProfileScreen(
     onSwitchAccountOrSignOut: () -> Unit,
     modifier: Modifier = Modifier,
     isEditing: Boolean = false,
+    isManualRegistration: Boolean = false,
     isLoading: Boolean = false,
     isOnline: Boolean = true,
     networkError: String? = null,
@@ -70,7 +71,7 @@ fun CompleteProfileScreen(
     onDismissError: () -> Unit = {}
 ) {
     var fullName by rememberSaveable(initialProfile.fullName) { mutableStateOf(initialProfile.fullName) }
-    val email = initialProfile.email
+    var email by rememberSaveable(initialProfile.email) { mutableStateOf(initialProfile.email) }
     var mobileNumber by rememberSaveable(initialProfile.mobileNumber) { mutableStateOf(initialProfile.mobileNumber) }
     var dateOfBirth by rememberSaveable(initialProfile.dateOfBirth) { mutableStateOf(initialProfile.dateOfBirth) }
     var gender by rememberSaveable(initialProfile.gender) { mutableStateOf(initialProfile.gender) }
@@ -110,6 +111,7 @@ fun CompleteProfileScreen(
     val focusManager = LocalFocusManager.current
 
     val isFullNameValid = fullName.trim().length >= 2
+    val isEmailValid = !isManualRegistration || (email.trim().contains("@") && email.trim().contains("."))
     val digits = mobileNumber.filter { it.isDigit() }
     val isMobileValid = digits.length in 10..15
     val isCityValid = city.trim().isNotEmpty()
@@ -117,7 +119,7 @@ fun CompleteProfileScreen(
     val isLanguageValid = preferredLanguage.isNotBlank()
     val isPasswordValid = isEditing || (isStrongPassword(password) && password == confirmPassword)
     val isConsentValid = isEditing || (agreedToTerms && acceptedPrivacy)
-    val isFormValid = isFullNameValid && isMobileValid && isCityValid && isStateValid &&
+    val isFormValid = isFullNameValid && isEmailValid && isMobileValid && isCityValid && isStateValid &&
         isLanguageValid && isPasswordValid && isConsentValid
 
     if (!isEditing) {
@@ -191,15 +193,29 @@ fun CompleteProfileScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    if (email.isNotBlank()) {
+                    if (isManualRegistration || email.isNotBlank()) {
                         OutlinedTextField(
                             value = email,
-                            onValueChange = {},
-                            readOnly = true,
-                            enabled = false,
-                            label = { Text("Email Address (Verified via Google)") },
+                            onValueChange = { if (isManualRegistration) email = it },
+                            readOnly = !isManualRegistration,
+                            enabled = if (isManualRegistration) !isLoading else false,
+                            label = {
+                                Text(
+                                    if (isManualRegistration) "Email Address *"
+                                    else "Email Address (Verified via Google)"
+                                )
+                            },
+                            placeholder = if (isManualRegistration) { { Text("you@gmail.com") } } else null,
                             leadingIcon = { Icon(Icons.Outlined.Email, contentDescription = null) },
+                            isError = isManualRegistration && showErrors && !isEmailValid,
+                            supportingText = if (isManualRegistration && showErrors && !isEmailValid) {
+                                { Text("Enter a valid email address") }
+                            } else null,
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Email,
+                                imeAction = ImeAction.Next
+                            ),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -210,7 +226,7 @@ fun CompleteProfileScreen(
                         onValueChange = { mobileNumber = it },
                         enabled = !isLoading,
                         label = { Text("Mobile Number *") },
-                        placeholder = { Text("10-digit mobile number (contact only, no SMS OTP)") },
+                        placeholder = { Text("10-digit mobile number") },
                         leadingIcon = { Icon(Icons.Outlined.Phone, contentDescription = null) },
                         isError = showErrors && !isMobileValid,
                         supportingText = if (showErrors && !isMobileValid) {
@@ -554,6 +570,7 @@ fun CompleteProfileScreen(
                                 onSubmitProfile(
                                     initialProfile.copy(
                                         fullName = fullName.trim(),
+                                        email = email.trim(),
                                         mobileNumber = mobileNumber.trim(),
                                         dateOfBirth = dateOfBirth.trim(),
                                         gender = gender.trim(),

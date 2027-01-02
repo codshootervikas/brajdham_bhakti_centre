@@ -484,6 +484,33 @@ class AuthViewModel(
         completeRegistration(profile, password = "")
     }
 
+    fun registerWithEmail(profile: DevoteeProfile, password: String) {
+        if (_uiState.value.isLoading) return
+        executeWithConnectivity(
+            action = {
+                val result = RemoteSyncClient.registerAccount(profile, password).getOrThrow()
+                withContext(ioDispatcher) {
+                    sessionStore.saveSession(
+                        profile = result.profile,
+                        userId = result.userId,
+                        accessToken = result.accessToken,
+                        refreshToken = result.refreshToken
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        devotee = result.profile,
+                        backStack = listOf(AuthRoute.WELCOME),
+                        networkError = null,
+                        infoMessage = "Hare Krishna, ${result.profile.fullName}! Registration complete."
+                    )
+                }
+            },
+            retryBlock = { registerWithEmail(profile, password) }
+        )
+    }
+
     fun sendPasswordReset(email: String) {
         executeWithConnectivity(
             action = {

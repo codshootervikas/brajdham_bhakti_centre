@@ -146,14 +146,13 @@ fun BrajdhamAuthApp(viewModel: AuthViewModel) {
                     }
 
                     AuthRoute.REGISTER -> {
-                        RegisterScreen(
-                            onRegisterSubmit = { profile ->
-                                viewModel.register(profile)
+                        CompleteProfileScreen(
+                            initialProfile = DevoteeProfile(),
+                            isManualRegistration = true,
+                            onSubmitProfile = { profile, password ->
+                                viewModel.registerWithEmail(profile, password)
                             },
-                            onContinueWithGoogle = {
-                                viewModel.signInWithGoogle(context)
-                            },
-                            onNavigateToLogin = {
+                            onSwitchAccountOrSignOut = {
                                 viewModel.navigateBack()
                             },
                             isLoading = uiState.isLoading,
