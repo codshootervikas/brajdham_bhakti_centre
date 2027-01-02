@@ -64,6 +64,11 @@ fun LoginScreen(
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var showErrors by rememberSaveable { mutableStateOf(false) }
     var showForgotDialog by rememberSaveable { mutableStateOf(false) }
+    var activeAction by rememberSaveable { mutableStateOf("") }
+
+    androidx.compose.runtime.LaunchedEffect(isLoading) {
+        if (!isLoading) activeAction = ""
+    }
 
     if (showForgotDialog) {
         var resetEmail by rememberSaveable { mutableStateOf(mobileOrEmail) }
@@ -244,6 +249,7 @@ fun LoginScreen(
                             focusManager.clearFocus()
                             showErrors = true
                             if (isMobileOrEmailValid && isPasswordNotEmpty) {
+                                activeAction = "login"
                                 onSignIn(trimmedIdentifier, password)
                             }
                         },
@@ -253,7 +259,7 @@ fun LoginScreen(
                             .fillMaxWidth()
                             .height(52.dp)
                     ) {
-                        if (isLoading) {
+                        if (isLoading && activeAction == "login") {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.dp,
@@ -280,10 +286,11 @@ fun LoginScreen(
                     ContinueWithGoogleButton(
                         onClick = {
                             focusManager.clearFocus()
+                            activeAction = "google"
                             onContinueWithGoogle()
                         },
                         enabled = !isLoading,
-                        isLoading = isLoading
+                        isLoading = isLoading && activeAction == "google"
                     )
 
                     Row(
