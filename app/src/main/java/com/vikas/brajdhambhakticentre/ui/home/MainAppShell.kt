@@ -3,6 +3,11 @@ package com.vikas.brajdhambhakticentre.ui.home
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.scale
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -584,6 +589,14 @@ fun MainAppShell(
                     ) {
                         MainTab.entries.forEach { tab ->
                             val isSelected = currentTab == tab
+                            val iconScale by animateFloatAsState(
+                                targetValue = if (isSelected) 1.18f else 1.0f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMedium
+                                ),
+                                label = "tab_icon_scale_${tab.name}"
+                            )
                             NavigationBarItem(
                                 selected = isSelected,
                                 onClick = { currentTab = tab },
@@ -591,7 +604,9 @@ fun MainAppShell(
                                     Icon(
                                         imageVector = tabIcon(tab, isSelected),
                                         contentDescription = tab.label,
-                                        modifier = Modifier.size(22.dp)
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .scale(iconScale)
                                     )
                                 },
                                 label = {

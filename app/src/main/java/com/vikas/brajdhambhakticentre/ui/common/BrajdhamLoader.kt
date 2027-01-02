@@ -1,11 +1,13 @@
 package com.vikas.brajdhambhakticentre.ui.common
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -122,11 +124,23 @@ fun BrajdhamLoadingOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                val pulseTransition = rememberInfiniteTransition(label = "bd_logo_pulse")
+                val logoScale by pulseTransition.animateFloat(
+                    initialValue = 0.96f,
+                    targetValue = 1.06f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 1000, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "bd_logo_scale"
+                )
                 Image(
                     painter = painterResource(id = R.drawable.brajdham_logo),
                     contentDescription = "Brajdham Bhakti Centre",
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(width = 140.dp, height = 52.dp)
+                    modifier = Modifier
+                        .size(width = 140.dp, height = 52.dp)
+                        .scale(logoScale)
                 )
                 Text(
                     text = message,
