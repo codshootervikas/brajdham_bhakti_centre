@@ -245,16 +245,63 @@ fun CompleteProfileScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        OutlinedTextField(
-                            value = dateOfBirth,
-                            onValueChange = { dateOfBirth = it },
-                            enabled = !isLoading,
-                            label = { Text("Date of Birth") },
-                            placeholder = { Text("DD/MM/YYYY") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f)
-                        )
+                        val context = androidx.compose.ui.platform.LocalContext.current
+                        val openDobPicker = {
+                            if (!isLoading) {
+                                val cal = java.util.Calendar.getInstance()
+                                val parts = dateOfBirth.split("/")
+                                val initDay = parts.getOrNull(0)?.toIntOrNull() ?: cal.get(java.util.Calendar.DAY_OF_MONTH)
+                                val initMonth = (parts.getOrNull(1)?.toIntOrNull()?.minus(1)) ?: cal.get(java.util.Calendar.MONTH)
+                                val initYear = parts.getOrNull(2)?.toIntOrNull() ?: (cal.get(java.util.Calendar.YEAR) - 20)
+                                android.app.DatePickerDialog(
+                                    context,
+                                    { _, year, month0, dayOfMonth ->
+                                        dateOfBirth = String.format(
+                                            java.util.Locale.US,
+                                            "%02d/%02d/%04d",
+                                            dayOfMonth,
+                                            month0 + 1,
+                                            year
+                                        )
+                                    },
+                                    initYear,
+                                    initMonth,
+                                    initDay
+                                ).apply {
+                                    datePicker.maxDate = System.currentTimeMillis()
+                                    show()
+                                }
+                            }
+                        }
+
+                        androidx.compose.foundation.layout.Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable(enabled = !isLoading) { openDobPicker() }
+                        ) {
+                            OutlinedTextField(
+                                value = dateOfBirth,
+                                onValueChange = {},
+                                readOnly = true,
+                                enabled = !isLoading,
+                                label = { Text("Date of Birth") },
+                                placeholder = { Text("DD/MM/YYYY") },
+                                trailingIcon = {
+                                    androidx.compose.material3.IconButton(
+                                        onClick = openDobPicker,
+                                        enabled = !isLoading
+                                    ) {
+                                        Icon(
+                                            imageVector = androidx.compose.material.icons.Icons.Outlined.DateRange,
+                                            contentDescription = "Select Date of Birth"
+                                        )
+                                    }
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
 
                         ExposedDropdownMenuBox(
                             expanded = genderExpanded && !isLoading,
