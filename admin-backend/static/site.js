@@ -1359,7 +1359,7 @@ function renderAccount() {
       ${backBar("Back to Home")}
       <div class="card auth-card">
         <div style="text-align:center;margin-bottom:16px">
-          <img src="/static/logo.png" alt="Brajdham" class="brand-logo" style="width:120px;height:52px;object-fit:contain;padding:4px 8px;background:#fff;margin-bottom:8px" />
+          <img src="/static/logo.png" alt="Brajdham Bhakti Centre" style="height:44px;width:auto;max-width:210px;object-fit:contain;margin-bottom:10px" />
           <h2 class="serif" style="margin:0;font-size:1.9rem">Hare Krishna</h2>
           <p style="margin:2px 0 0;color:var(--muted);font-size:0.88rem">Welcome to Brajdham Bhakti Centre</p>
         </div>

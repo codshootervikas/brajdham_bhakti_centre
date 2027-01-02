@@ -254,8 +254,8 @@ label span { display: block; font-size: 0.82rem; font-weight: 600; color: var(--
 }
 .header-inner { height: 70px; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
-.brand-logo { width: 44px; height: 44px; border-radius: 12px; object-fit: contain; padding: 2px; background: #fff; border: 1px solid var(--border); flex-shrink: 0; }
-.brand-logo.sm { width: 36px; height: 36px; border-radius: 9px; }
+.brand-logo { height: 34px; width: auto; max-width: 140px; object-fit: contain; flex-shrink: 0; }
+.brand-logo.sm { height: 28px; width: auto; max-width: 112px; }
 .brand-copy { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
 .brand-copy strong { font-size: 0.98rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .brand-copy span { font-size: 0.72rem; color: var(--muted); }
